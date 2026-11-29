@@ -53,25 +53,25 @@ See [run_it_locally.md](public/licenses/run_it_locally.md).
 
 Build a hollow box with posts, cut threaded holes into the posts and screw holes into the lid, add bolts, and check the result with a section view.
 
-**[▶&nbsp; Watch the video](docs/demos/box-with-lid.mp4)**
+https://github.com/user-attachments/assets/1935070d-e57d-4374-8af7-60739d29ce7d
 
 ### Bolts, nuts and threads
 
 Choose a bolt head and drive, set an allowance so a printed bolt fits a metal nut, add a nut with clearance, and see the thread fit in a section.
 
-**[▶&nbsp; Watch the video](docs/demos/bolts-and-threads.mp4)**
+https://github.com/user-attachments/assets/29d9f7ef-8150-4f76-935f-5483286d59d3
 
 ### Measure and section
 
 Measure a diameter, an angle and a distance (snapping to corners and edges), type a new size to resize the object, and cut the model open to look inside.
 
-**[▶&nbsp; Watch the video](docs/demos/measure-and-section.mp4)**
+https://github.com/user-attachments/assets/73b76246-e944-4032-96e8-330751f2bdf8
 
 ### An OPEN sign with texture
 
 Make a sign with hanging holes and raised text, then add a hexagon texture around the letters, made to print without support.
 
-**[▶&nbsp; Watch the video](docs/demos/textures-and-text.mp4)**
+https://github.com/user-attachments/assets/6ed34638-3727-4fed-97a4-bb9ea857493a
 
 
 
