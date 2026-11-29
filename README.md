@@ -47,9 +47,31 @@ licences: see [third_party_notices.md](public/licenses/third_party_notices.md).
 
 See [run_it_locally.md](public/licenses/run_it_locally.md).
 
-## Recording
+## Demos
 
-https://github.com/user-attachments/assets/03ff3a5a-f9d6-48b3-a492-faf04ef3f28c
+### A box that closes with screws
+
+Build a hollow box with posts, cut threaded holes into the posts and screw holes into the lid, add bolts, and check the result with a section view.
+
+<video src="docs/demos/box-with-lid.mp4" controls muted loop playsinline width="820"></video>
+
+### Bolts, nuts and threads
+
+Choose a bolt head and drive, set an allowance so a printed bolt fits a metal nut, add a nut with clearance, and see the thread fit in a section.
+
+<video src="docs/demos/bolts-and-threads.mp4" controls muted loop playsinline width="820"></video>
+
+### Measure and section
+
+Measure a diameter, an angle and a distance (snapping to corners and edges), type a new size to resize the object, and cut the model open to look inside.
+
+<video src="docs/demos/measure-and-section.mp4" controls muted loop playsinline width="820"></video>
+
+### An OPEN sign with texture
+
+Make a sign with hanging holes and raised text, then add a hexagon texture around the letters, made to print without support.
+
+<video src="docs/demos/textures-and-text.mp4" controls muted loop playsinline width="820"></video>
 
 
 
