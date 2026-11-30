@@ -219,8 +219,9 @@ const colors = new ColorPopover(doc, (picking) => {
 });
 setupItemsPanel($('#sidebar'), doc, colors, {
   toggleHidden: (obj) => doc.transact(() => doc.setHidden([obj], !obj.hidden)),
-  duplicate: (obj) => doc.transact(() => pasteStates([doc.capture(obj)], PASTE_OFFSET)),
-  remove: (obj) => doc.transact(() => doc.remove([obj])),
+  // Duplicate and Delete act on the whole group (copies form a new group); the eye and colour box are per part.
+  duplicate: (obj) => doc.transact(() => pasteStates(doc.withGroups([obj]).map((o) => doc.capture(o)), PASTE_OFFSET)),
+  remove: (obj) => doc.transact(() => doc.remove(doc.withGroups([obj]))),
 });
 
 /** Run an action that needs a selection, with one undo step. */

@@ -70,26 +70,32 @@ tools, which work on the cut.
 
 ## Groups (and several selected objects)
 
-Selecting a part of a group selects the whole group.
+Selecting a part of a group selects the whole group. A part hidden with its eye
+button is outside the drawing: it is not selected, so the handles, Delete, Merge
+and the other tools leave it as it is, and it keeps its group and its place until
+it is shown again. Selecting the visible rest of a group works on those parts
+only, and tools for one object work on one visible part of a group whose other
+parts are hidden.
 
 | Operation | On a group | Behaviour |
 |---|---|---|
 | Move, rotate, size (handles, transform bar) | Yes | The group as a whole |
-| Copy, cut, paste, duplicate, delete | Yes | All parts; copies form a new group |
-| Mirror | Yes | Through the middle of the group: the parts swap sides as well as flip |
+| Copy, cut, paste, duplicate, delete | Yes | All parts; copies form a new group. The Duplicate and Delete buttons in the Objects list act on the whole group too (the eye and the colour box act on one part) |
+| Mirror | Yes | Through the middle of the group: the parts swap sides as well as flip. Objects picked one by one (not a group) each flip in place |
 | On plate | Yes | The group's lowest point rests on the plate; parts keep their heights relative to each other |
 | Lay flat | Yes | The group turns as a whole onto the largest flat side of all its parts together |
 | Center, align, distribute, pack | Yes | The group counts as one piece |
 | Pattern | Yes | Copies of the whole group |
 | Split | Yes | One plane across the group; every part it crosses is split; the pieces on each side form their own group |
-| Extrude down | Yes | One plane across the group; every part it crosses is extended down; parts it misses stay as they are; loose parts of the result become objects of their own |
+| Extrude down | Yes | One plane across the group; every part it crosses is extended down; parts it misses stay as they are; loose parts of the result stay in the same group |
 | Merge | Yes | All parts become one object |
-| Subtract | Yes | One step: the selection (whole groups) is cut out of every object it goes into, then removed; objects it doesn't touch stay as they are |
-| Intersect | Yes | Clicking a part puts the whole group in the role |
+| Subtract | Yes | One step: the selection (whole groups) is cut out of every object it goes into, then removed; objects it doesn't touch stay as they are. A cut object is renamed "Object N"; if it falls apart, the extra pieces stay in its group |
+| Intersect | Yes | Clicking a part puts the whole group in the role. Like Subtract: the cut object is renamed "Object N" and extra pieces stay in its group |
 | Check and Repair | Yes | Each part is checked and repaired |
 | Colour | Yes | All parts, when the group is selected (a part's colour box in the list recolours just that part otherwise) |
 | Bevel, round, soften, texture, brace, shell, text | No | Dimmed; "works on one object at a time": Merge the group first, or Ungroup and pick one part |
 | Best print orientation | No | Same: the orientation is worked out for one object |
+| Dragging a handle against other objects | Yes | It stops at other objects for each selected object on its own, not by one box around the selection |
 
 ## Rotate
 

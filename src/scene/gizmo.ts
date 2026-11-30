@@ -90,6 +90,34 @@ export function otherBoxes(doc: SceneDocument, dragged: THREE.Object3D[]): THREE
   return doc.objects.filter((o) => !o.hidden && !dragged.includes(o.mesh)).map((o) => doc.worldBox([o]));
 }
 
+/**
+ * How far boxes may move along an axis before one touches another object:
+ * the delta, limited by every (box, other) pair. Each box is one dragged
+ * object, so a group never stops because of a gap between its members, and
+ * an object lying between two members still blocks them. Uses bounding boxes,
+ * so round shapes stop a little early. A pair already overlapping at the
+ * start is ignored so the objects can be pulled apart.
+ */
+export function collisionLimit(boxes: THREE.Box3[], others: THREE.Box3[], axis: number, delta: number): number {
+  const eps = 1e-3;
+  for (const box of boxes) {
+    for (const other of others) {
+      let overlapsOtherAxes = true;
+      for (let k = 0; k < 3; k++) {
+        if (k === axis) continue;
+        if (box.max.getComponent(k) <= other.min.getComponent(k) + eps
+          || box.min.getComponent(k) >= other.max.getComponent(k) - eps) overlapsOtherAxes = false;
+      }
+      if (!overlapsOtherAxes) continue;
+      const lo = box.min.getComponent(axis), hi = box.max.getComponent(axis);
+      const oLo = other.min.getComponent(axis), oHi = other.max.getComponent(axis);
+      if (delta > 0 && oLo >= hi - eps) delta = Math.min(delta, oLo - hi);
+      if (delta < 0 && oHi <= lo + eps) delta = Math.max(delta, oHi - lo);
+    }
+  }
+  return delta;
+}
+
 type HandleKind = 'move' | 'rotate' | 'scale' | 'corner';
 
 interface Handle {
@@ -131,6 +159,8 @@ interface DragState {
   /** The latest per-axis stretch (world factors about a world point), applied for good on release */
   stretch?: { f: [number, number, number]; anchor: [number, number, number] };
   box: THREE.Box3;
+  /** Per target: its own world box at the start, for the collision stop */
+  parts: THREE.Box3[];
   center: THREE.Vector3;
   screenCenter: THREE.Vector2;
   others: THREE.Box3[];
@@ -509,6 +539,7 @@ export class Gizmo {
       matrices: targets.map((o) => new THREE.Matrix4().compose(o.position, o.quaternion, o.scale)),
       previewed: targets.map(() => false),
       box,
+      parts: this.doc.selection.map((o) => this.doc.worldBox([o])),
       center,
       screenCenter,
       others: otherBoxes(this.doc, targets),
@@ -645,27 +676,9 @@ export class Gizmo {
     });
   }
 
-  /**
-   * Stop before touching another object. Uses bounding boxes, so round
-   * shapes stop a little early. Objects already overlapping at the start
-   * of the drag are ignored so they can be pulled apart.
-   */
+  /** Each selected object is tested on its own box, not the selection's outer box (see collisionLimit). */
   private limitByCollision(d: DragState, a: number, delta: number): number {
-    const eps = 1e-3;
-    for (const other of d.others) {
-      let overlapsOtherAxes = true;
-      for (let k = 0; k < 3; k++) {
-        if (k === a) continue;
-        if (d.box.max.getComponent(k) <= other.min.getComponent(k) + eps
-          || d.box.min.getComponent(k) >= other.max.getComponent(k) - eps) overlapsOtherAxes = false;
-      }
-      if (!overlapsOtherAxes) continue;
-      const lo = d.box.min.getComponent(a), hi = d.box.max.getComponent(a);
-      const oLo = other.min.getComponent(a), oHi = other.max.getComponent(a);
-      if (delta > 0 && oLo >= hi - eps) delta = Math.min(delta, oLo - hi);
-      if (delta < 0 && oHi <= lo + eps) delta = Math.max(delta, oHi - lo);
-    }
-    return delta;
+    return collisionLimit(d.parts, d.others, a, delta);
   }
 
   /**

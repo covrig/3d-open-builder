@@ -18,9 +18,9 @@ export type DistanceEdit =
 const MIN_FACTOR = 1e-3;
 const MAX_FACTOR = 1e3;
 
-/** The objects that move and resize together with this one: its whole group, or just itself. */
+/** The objects that move and resize together with this one: its group's visible parts (a hidden part is outside the drawing), or just itself. */
 function unitOf(doc: Pick<SceneDocument, 'objects'>, obj: SceneObject): SceneObject[] {
-  return obj.groupId === undefined ? [obj] : doc.objects.filter((o) => o.groupId === obj.groupId);
+  return obj.groupId === undefined ? [obj] : doc.objects.filter((o) => o.groupId === obj.groupId && (!o.hidden || o === obj));
 }
 
 /** A part of a measurement this small (sine of 1 degree) is taken as not there: the line runs along the other axes. */

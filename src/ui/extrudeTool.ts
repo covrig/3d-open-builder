@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Piece } from '../geometry/cut';
 import { bakeMesh } from '../geometry/meshData';
-import { runOp } from '../geometry/workerClient';
+import { CANCELLED, runOp } from '../geometry/workerClient';
+import { friendlyError } from '../app/messages';
 import type { SceneDocument, SceneObject } from '../scene/document';
 import { AXIS_COLORS } from '../scene/gizmo';
 import type { Viewport } from '../scene/viewport';
@@ -117,10 +118,18 @@ export class ExtrudeTool {
         this.setHeight(Number(v.height));
         // A height outside the objects is pulled back in; show where the plane really is.
         if (round(this.height) !== Number(v.height)) this.bar.setValue('height', round(this.height), null);
-        // An object the plane misses stays as it is (null).
-        const pieces = await Promise.all(objs.map((o) =>
-          runOp('extrudeDown', { item: this.doc.placed(o), height: this.height, normal: this.normal().toArray() as [number, number, number], centre }, { signal }).catch(() => null)));
-        if (pieces.every((p) => p === null)) throw new Error('Move the plane so it cuts through the objects');
+        // An object the plane misses stays as it is (null); any other failure is shown.
+        const normal = this.normal().toArray() as [number, number, number];
+        const pieces = await Promise.all(objs.map(async (o) => {
+          try {
+            return await runOp('extrudeDown', { item: this.doc.placed(o), height: this.height, normal, centre }, { signal });
+          } catch (e) {
+            if (signal.aborted || isPlaneMiss(e)) return null; // replaced by a newer run, or the plane misses it
+            if (e instanceof Error && e.message === CANCELLED) throw e;
+            throw new Error(`${o.name} could not be extruded: ${friendlyError(e)}`);
+          }
+        }));
+        if (pieces.every((p) => p === null)) throw new Error(`Move the plane so it cuts through ${objs.length === 1 ? 'the object' : 'the objects'}`);
         return pieces;
       },
       // The new shapes, and the objects the plane misses as they are.
@@ -222,6 +231,11 @@ export class ExtrudeTool {
     this.handle.addEventListener('pointercancel', up);
     this.handle.addEventListener('lostpointercapture', up);
   }
+}
+
+/** The error extrudeToPlane (src/geometry/cut.ts) throws when the plane does not cut the object; the worker passes the message on unchanged. */
+export function isPlaneMiss(error: unknown): boolean {
+  return error instanceof Error && error.message === 'Move the plane so it cuts through the object';
 }
 
 const MAX_TILT = 60;

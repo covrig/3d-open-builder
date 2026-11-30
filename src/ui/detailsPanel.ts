@@ -84,7 +84,8 @@ export function setupDetailsPanel(ctx: DetailsContext): DetailsPanel {
   }
 
   function updateDetails(): void {
-    const objs = doc.selection.length ? doc.selection : doc.objects;
+    // With nothing selected, hidden objects stay out (like the rulers, Fit and Pack).
+    const objs = doc.selection.length ? doc.selection : doc.objects.filter((o) => !o.hidden);
     $('#details-scope').textContent = doc.selection.length ? 'Selection' : 'Whole scene';
     if (objs.length === 0) {
       for (const id of ['#detail-size', '#detail-tris', '#detail-volume', '#detail-filament-solid', '#detail-filament-typical']) $(id).textContent = '–';

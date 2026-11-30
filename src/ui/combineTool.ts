@@ -176,7 +176,7 @@ export class CombineTool {
       // Clicking an object puts it in the current group, or takes it out again.
       const mine = role === 'target' ? targets : tools;
       const other = role === 'target' ? tools : targets;
-      const members = this.doc.withGroups([obj]);
+      const members = visibleGroup(this.doc, obj);
       const inMine = mine.includes(obj);
       for (const m of members) {
         const i = other.indexOf(m);
@@ -203,37 +203,50 @@ export class CombineTool {
     if (pieces.every((p) => p !== null && p.length === 0)) {
       return this.toast(op === 'subtract' ? 'Nothing would be left: the cutters cover the whole object' : "The objects don't overlap");
     }
-    const { emptied, split } = this.doc.transact(() => this.replaceTargets(targets, tools, pieces));
+    const { emptied, split } = this.doc.transact(() => replaceTargets(this.doc, targets, tools, pieces));
     const notes: string[] = [];
     if (split) notes.push(`${split} more separate piece${split > 1 ? 's' : ''} became ${split > 1 ? 'their own objects' : 'its own object'}`);
     if (emptied.length) notes.push(`${emptied.map((o) => o.name).join(', ')}: nothing was left, so ${emptied.length > 1 ? 'they were' : 'it was'} removed`);
     if (notes.length) this.toast(notes.join('. '));
   }
+}
 
-  /** The changes of finish, as one step: returns the emptied targets and how many extra pieces became objects. */
-  private replaceTargets(targets: SceneObject[], tools: SceneObject[], pieces: (Piece[] | null)[]): { emptied: SceneObject[]; split: number } {
-    const kept: SceneObject[] = [];
-    const emptied: SceneObject[] = [];
-    let split = 0;
-    targets.forEach((t, i) => {
-      const result = pieces[i];
-      if (result === null) return; // not touched: stays exactly as it was
-      const [first, ...rest] = result;
-      if (!first) return emptied.push(t);
-      this.doc.replaceWithPiece(t, first);
-      // A new shape gets a new name: half a sphere shouldn't stay called "Cube 1".
-      t.name = this.doc.uniqueName('Object');
-      kept.push(t);
-      for (const p of rest) {
-        const extra = this.doc.add('Object', p.mesh, t.color);
-        extra.mesh.position.set(...p.center);
-        kept.push(extra);
-        split++;
-      }
-    });
-    this.doc.remove([...tools, ...emptied]);
-    this.doc.setSelection(kept);
-    this.doc.emit('transform');
-    return { emptied, split };
-  }
+/** What clicking an object puts in a role: its group's visible parts, and always the object itself. A hidden part is outside the drawing, so it is neither cut nor removed. */
+export function visibleGroup(doc: SceneDocument, obj: SceneObject): SceneObject[] {
+  return doc.withGroups([obj]).filter((m) => !m.hidden || m === obj);
+}
+
+/**
+ * Each target takes the first of its pieces and the other pieces become new
+ * objects in the target's group (a cut part of a group stays in it); the tools
+ * and the targets with nothing left are removed. Not wrapped in a transaction.
+ */
+export function replaceTargets(
+  doc: SceneDocument, targets: SceneObject[], tools: SceneObject[], pieces: (Piece[] | null)[],
+): { emptied: SceneObject[]; split: number } {
+  const kept: SceneObject[] = [];
+  const emptied: SceneObject[] = [];
+  let split = 0;
+  targets.forEach((t, i) => {
+    const result = pieces[i];
+    if (result === null) return; // not touched: stays exactly as it was
+    const [first, ...rest] = result;
+    if (!first) return emptied.push(t);
+    doc.replaceWithPiece(t, first);
+    // A new shape gets a new name: half a sphere shouldn't stay called "Cube 1".
+    t.name = doc.uniqueName('Object');
+    kept.push(t);
+    for (const p of rest) {
+      const extra = doc.add('Object', p.mesh, t.color);
+      extra.mesh.position.set(...p.center);
+      extra.groupId = t.groupId; // the other half of a cut part stays in its group
+      kept.push(extra);
+      split++;
+    }
+  });
+  doc.remove([...tools, ...emptied]);
+  // A group stays selected whole (also the parts the tools did not touch); hidden parts are dropped by setSelection.
+  doc.setSelection(doc.withGroups(kept));
+  doc.emit('transform');
+  return { emptied, split };
 }

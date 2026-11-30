@@ -46,7 +46,9 @@ export function setupArrange(doc: SceneDocument, toast: (msg: string) => void): 
       const [axisName, which] = b.dataset.align!.split('-') as [string, Which];
       const axis = 'xyz'.indexOf(axisName);
       const parts = units(doc, doc.selection);
-      if (parts.length < 2) return toast('Select two or more objects to line up');
+      if (parts.length < 2) {
+        return toast(doc.selection.length >= 2 ? 'A group counts as one piece: select two or more pieces to line up' : 'Select two or more objects to line up');
+      }
       const target = edge(doc.worldBox(doc.selection), axis, which);
       run(() => parts.forEach((p) => shift(p.objs, axis, target - edge(p.box, axis, which))));
     });

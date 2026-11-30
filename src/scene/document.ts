@@ -388,7 +388,8 @@ export class SceneDocument extends EventTarget {
   }
 
   setSelection(objs: SceneObject[]): void {
-    // Hidden objects can't be selected (the eye button shows them again).
+    // Hidden objects can't be selected (the eye button shows them again). A hidden part of a group is outside the
+    // drawing like any hidden object: tools leave it as it is, and it keeps its group until it is shown again.
     this.selection = objs.filter((o) => !o.hidden);
     for (const o of this.objects) {
       o.mesh.material.emissive.setHex(this.selection.includes(o) ? SELECTED_EMISSIVE : 0x000000);

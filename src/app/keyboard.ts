@@ -8,7 +8,7 @@ import { viewClicks } from '../ui/interaction';
 import type { OverhangTool } from '../ui/overhangTool';
 import type { SplitTool } from '../ui/splitTool';
 import { isBusy, isLocked, isToolOpen, stopActiveTool } from '../ui/toolLock';
-import { LOCKED_MESSAGE } from '../ui/toolGuard';
+import { blockReason, LOCKED_MESSAGE } from '../ui/toolGuard';
 import type { EditActions } from './clipboard';
 import { REPEATABLE, setupRepeat } from './repeat';
 
@@ -150,7 +150,8 @@ export function setupKeyboard(ctx: KeyboardContext): void {
     if (button) {
       return run(() => {
         const el = document.querySelector<HTMLElement>(button)!;
-        if (el.matches(REPEATABLE)) remember(el);
+        // A click the tool guard refuses (B with a group selected) must not replace the Repeat command.
+        if (el.matches(REPEATABLE) && blockReason(el) === null) remember(el);
         el.click();
       });
     }

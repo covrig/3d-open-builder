@@ -398,6 +398,8 @@ export class SplitTool {
       for (const [groupOf, list] of bySide[side]) {
         // Only the pieces of a group form a group again; loose pieces of one object stay apart.
         if (list.length > 1 && groupOf.startsWith('g')) this.doc.group(list);
+        // A whole object alone on its side keeps the old group id: that is no group, or one straddling the plane.
+        else if (list[0].groupId !== undefined) this.doc.ungroup(list);
       }
     }
     this.doc.setSelection(kept.filter((o) => this.doc.objects.includes(o)));

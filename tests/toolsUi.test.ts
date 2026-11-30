@@ -1,15 +1,22 @@
 // @vitest-environment happy-dom
+import * as fs from 'node:fs';
 import Module, { type ManifoldToplevel } from 'manifold-3d';
 import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { setupKeyboard } from '../src/app/keyboard';
+import { extrudeToPlane, type Piece } from '../src/geometry/cut';
 import type { CheckItem } from '../src/geometry/meshTools';
 import { createPrimitive } from '../src/geometry/primitives';
+import { CANCELLED } from '../src/geometry/workerClient';
 import { SceneDocument } from '../src/scene/document';
 import { otherBoxes, type Gizmo } from '../src/scene/gizmo';
 import { packTargets, setupArrange } from '../src/ui/arrange';
 import { describeCheck } from '../src/ui/checkTools';
+import { replaceTargets } from '../src/ui/combineTool';
+import { isPlaneMiss } from '../src/ui/extrudeTool';
 import { parseNumber, restrictNumberInputs } from '../src/ui/numberInputs';
 import { settings } from '../src/settings';
+import { SINGLE_ONLY, setupToolGuard } from '../src/ui/toolGuard';
 import { TransformBar } from '../src/ui/transformBar';
 import { mirroredCopyStates } from '../src/ui/turnTools';
 
@@ -431,5 +438,103 @@ describe('check messages in the chosen unit', () => {
 
   it('keeps the original text for items without numbers', () => {
     expect(describeCheck({ id: 'normals', label: 'Normals', status: 'pass', fixable: false, detail: 'All faces point outward.' }, 'in')).toBe('All faces point outward.');
+  });
+});
+
+describe('Subtract and Intersect keep the pieces of a cut part in its group', () => {
+  const piece = (size: number, x: number): Piece => ({ mesh: createPrimitive(wasm, 'cube', size), center: [x, 0, size / 2] });
+
+  it('puts every extra piece in the target\'s group and selects the whole group', () => {
+    const doc = new SceneDocument(new THREE.Group());
+    const a = doc.add('A', createPrimitive(wasm, 'cube', 10));
+    const b = doc.add('B', createPrimitive(wasm, 'cube', 10));
+    const c = doc.add('C', createPrimitive(wasm, 'cube', 10));
+    doc.group([a, b]);
+    const gid = a.groupId;
+    expect(gid).toBeDefined();
+    const { emptied, split } = replaceTargets(doc, [a, b], [c], [[piece(4, -10), piece(3, 10)], null]);
+    expect(split).toBe(1);
+    expect(emptied).toEqual([]);
+    expect(doc.objects).not.toContain(c);
+    const extra = doc.objects.find((o) => o !== a && o !== b)!;
+    expect(doc.objects).toHaveLength(3);
+    expect(a.groupId).toBe(gid);
+    expect(extra.groupId).toBe(gid);
+    expect(b.groupId).toBe(gid);
+    expect(a.name).toMatch(/^Object \d+$/);
+    expect(a.mesh.position.x).toBeCloseTo(-10, 6);
+    expect(extra.mesh.position.x).toBeCloseTo(10, 6);
+    expect(new Set(doc.selection)).toEqual(new Set([a, extra, b]));
+  });
+
+  it('leaves the extra piece of an object without a group loose', () => {
+    const doc = new SceneDocument(new THREE.Group());
+    const a = doc.add('A', createPrimitive(wasm, 'cube', 10));
+    const c = doc.add('C', createPrimitive(wasm, 'cube', 10));
+    replaceTargets(doc, [a], [c], [[piece(4, -10), piece(3, 10)]]);
+    expect(doc.objects.map((o) => o.groupId)).toEqual([undefined, undefined]);
+  });
+});
+
+describe('the dimmed single-object tools', () => {
+  it('the CSS rule lists every tool of SINGLE_ONLY', () => {
+    const css = fs.readFileSync('src/style.css', 'utf8');
+    const rule = /body\.many-selected :is\(([^)]*)\)\s*\{/.exec(css);
+    expect(rule).not.toBeNull();
+    for (const selector of SINGLE_ONLY.split(', ')) expect(rule![1]).toContain(selector);
+  });
+});
+
+describe('Extrude down: which failure means "the plane misses the object"', () => {
+  const thrown = (height: number | { point: [number, number, number]; normal: [number, number, number] }): unknown => {
+    const doc = new SceneDocument(new THREE.Group());
+    const cube = doc.add('Cube', createPrimitive(wasm, 'cube', 10));
+    cube.mesh.position.set(0, 0, 5);
+    try {
+      extrudeToPlane(wasm, doc.placed(cube), height);
+    } catch (e) {
+      return e;
+    }
+    throw new Error('extrudeToPlane did not throw');
+  };
+
+  it('is the message extrudeToPlane throws for a plane above the object', () => {
+    expect(isPlaneMiss(thrown(50))).toBe(true);
+  });
+
+  it('is not any other failure', () => {
+    expect(isPlaneMiss(thrown(0))).toBe(false); // plane at the plate
+    expect(isPlaneMiss(thrown({ point: [0, 0, 5], normal: [1, 0, 0.05] }))).toBe(false); // tilted too far
+    expect(isPlaneMiss(new Error(CANCELLED))).toBe(false);
+    expect(isPlaneMiss(new Error('Extrude failed (NotManifold)'))).toBe(false);
+    expect(isPlaneMiss('Move the plane so it cuts through the object')).toBe(false);
+  });
+});
+
+describe('the Repeat command and the tool guard', () => {
+  it('a tool key the guard refuses does not replace the Repeat command', () => {
+    document.body.innerHTML = '<button data-action="repeat" disabled></button>'
+      + '<button data-action="duplicate">Duplicate</button><button data-modify="chamfer">Bevel</button>';
+    const doc = new SceneDocument(new THREE.Group());
+    const a = doc.add('A', createPrimitive(wasm, 'cube', 10));
+    const b = doc.add('B', createPrimitive(wasm, 'cube', 10));
+    const toasts: string[] = [];
+    setupToolGuard((m) => toasts.push(m), doc);
+    const idle = { active: false, close: () => false };
+    setupKeyboard({
+      doc, gizmo: { dragging: false }, featureBar: idle, splitTool: idle, crossSection: idle, overhangs: idle,
+      actions: {}, toast: (m: string) => toasts.push(m), saveNow: () => {}, fitView: () => {}, homeView: () => {},
+    } as unknown as Parameters<typeof setupKeyboard>[0]);
+    const repeat = document.querySelector<HTMLButtonElement>('[data-action="repeat"]')!;
+    const press = (key: string) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+    doc.setSelection([a, b]);
+    press('b'); // Bevel with two objects selected: refused
+    expect(toasts.at(-1)).toContain('one object at a time');
+    expect(repeat.disabled).toBe(true);
+    press('d');
+    expect(repeat.dataset.tipTitle).toBe('Repeat: Duplicate');
+    press('b');
+    expect(repeat.dataset.tipTitle).toBe('Repeat: Duplicate'); // still Duplicate
   });
 });
