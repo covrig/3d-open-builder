@@ -100,6 +100,12 @@ function shrinkProfileRadius(s: number, P: number, major: number, gap: number): 
   return best;
 }
 
+/** The least wall (mm) a nut may keep between its thread and the flats of its hex: one nozzle line. */
+const MIN_NUT_WALL = 0.4;
+
+/** A thread with more triangles than this (estimated before building) is refused. */
+const MAX_THREAD_TRIANGLES = 1_000_000;
+
 /**
  * A right-hand threaded cylinder from z = 0 to `length`. At every height the
  * cross-section is the same outline turned by the helix angle, so extruding
@@ -109,6 +115,9 @@ function shrinkProfileRadius(s: number, P: number, major: number, gap: number): 
  * by that much all round (see shrinkProfileRadius); 0 leaves the exact size.
  */
 function threadSolid(wasm: ManifoldToplevel, d: number, P: number, length: number, grow: number, steps: number, shrink = 0): Manifold {
+  if (2 * steps * Math.ceil((length / P) * steps) > MAX_THREAD_TRIANGLES) {
+    throw new Error('This thread is too long to build: it would have over a million triangles. Use Draft quality or a shorter length.');
+  }
   const outline: [number, number][] = [];
   for (let i = 0; i < steps; i++) {
     const phi = (i / steps) * Math.PI * 2;
@@ -382,6 +391,11 @@ export function makeThreaded(
         break;
       }
       case 'nut': {
+        // The thread reaches out to d/2 + clearance; the hex flats are at af/2.
+        const wall = t.af / 2 - (t.d / 2 + o.clearance);
+        if (wall < MIN_NUT_WALL) {
+          throw new Error(`The clearance is too large for this nut: only ${Math.max(0, Math.round(wall * 100) / 100)} mm of wall would be left at the flats (at least ${MIN_NUT_WALL} mm is needed). Use a smaller clearance.`);
+        }
         const body = keep(hexPrism(wasm, t.af, t.m));
         const tap = keep(keep(threadSolid(wasm, t.d, t.P, t.m + 2, o.clearance, steps)).translate([0, 0, -1]));
         shape = keep(body.subtract(tap));

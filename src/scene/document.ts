@@ -170,6 +170,7 @@ export class SceneDocument extends EventTarget {
   private nameCounters = new Map<string, number>();
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
+  private version = 0;
   private readonly extras = new Map<string, UndoExtra>();
   /** Objects drawn faintly while a tool works on others (see setFaded) */
   private readonly faded = new Set<SceneObject>();
@@ -650,13 +651,27 @@ export class SceneDocument extends EventTarget {
     this.extras.set(key, extra);
   }
 
+  /** Counts every change of the undo and redo lists (checkpoint, drop, undo, redo, clear), so a caller can tell whether the history moved since it last looked. */
+  get historyVersion(): number {
+    return this.version;
+  }
+
   /** Call before every change the user should be able to undo. */
   checkpoint(): void {
+    this.version++;
     this.undoStack.push(this.snapshot());
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
     this.redoStack = [];
     this.enforceBudget();
     this.emit('history');
+  }
+
+  /** Take back the last checkpoint (a drag that was cancelled before anything was kept). The redo list it cleared stays cleared. */
+  dropCheckpoint(): void {
+    if (this.undoStack.pop()) {
+      this.version++;
+      this.emit('history');
+    }
   }
 
   get canUndo(): boolean {
@@ -670,6 +685,7 @@ export class SceneDocument extends EventTarget {
   undo(): void {
     const snap = this.undoStack.pop();
     if (!snap) return;
+    this.version++;
     this.batch(() => {
       this.redoStack.push(this.snapshot());
       this.restore(snap);
@@ -680,6 +696,7 @@ export class SceneDocument extends EventTarget {
   redo(): void {
     const snap = this.redoStack.pop();
     if (!snap) return;
+    this.version++;
     this.batch(() => {
       this.undoStack.push(this.snapshot());
       this.restore(snap);
@@ -764,6 +781,7 @@ export class SceneDocument extends EventTarget {
       this.measurements = [];
       this.undoStack = [];
       this.redoStack = [];
+      this.version++;
       this.nameCounters.clear();
       this.colorIndex = 0;
       this.emit('history');

@@ -128,6 +128,8 @@ function extrudeDirect(wasm: ManifoldToplevel, solid: Manifold, normal: Vec3, of
       if (len > 0 && (nx * normal[0] + ny * normal[1] + nz * normal[2]) / len < -0.99) cap.push(t);
     }
     if (cap.length === 0) throw new Error('Move the plane so it cuts through the object');
+    // A cap corner at or below the plate cannot be copied down to it: the boolean method handles that.
+    for (const t of cap) for (let k = 0; k < 3; k++) if (!(p[ix[t + k] * 3 + 2] > floor + 1e-9)) return null;
     // The cap's outline: edges whose reverse edge is in no other cap triangle.
     const edgeKey = (u: number, v: number) => u * 4294967296 + v;
     const directed = new Set<number>();

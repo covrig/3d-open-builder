@@ -5,6 +5,8 @@ import { idbDelete, idbGet, idbKeys, idbPut } from './idb';
 /** The old single slot, from before each tab got its own. */
 const LEGACY_KEY = 'scene';
 const SLOT_PREFIX = 'scene:';
+/** `meta:<slot key>` holds just {savedAt} for a slot, so picking a slot need not read whole scenes. Not a slot itself. */
+const META_PREFIX = 'meta:';
 const TAB_KEY = '3d-open-builder.tab';
 const LOCK_PREFIX = '3d-open-builder.tab.';
 const LOCAL_KEY = '3d-open-builder.autosave';
@@ -37,6 +39,16 @@ export function toSaved(state: SceneState, name: string, extras: Record<string, 
   };
 }
 
+/**
+ * True when a save holds anything worth keeping: objects, measurements, or an
+ * extras entry that is set (the reference picture is null when there is none).
+ */
+export function hasSavedContent(saved: Pick<SavedScene, 'objects' | 'measurements' | 'extras'>): boolean {
+  return saved.objects.length > 0
+    || saved.measurements.length > 0
+    || Object.values(saved.extras ?? {}).some((v) => v !== null && v !== undefined);
+}
+
 export function fromSaved(saved: SavedScene): SceneState {
   return {
     objects: saved.objects,
@@ -61,6 +73,9 @@ export function fromJson(text: string): SavedScene {
 }
 
 const DAMAGED = 'The saved drawing is damaged and cannot be opened.';
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+/** Stands in for an unusable stored colour: the first of the app's object colours (OBJECT_COLORS[0]). */
+const FALLBACK_COLOR = '#4c9be8';
 
 function numbers(v: unknown, n: number): v is number[] {
   return Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x));
@@ -72,15 +87,26 @@ export function validateSaved(value: unknown): SavedScene {
   if (!value || typeof value !== 'object') throw bad();
   const v = value as Record<string, unknown>;
   if (v.version !== 1 || !Array.isArray(v.objects)) throw bad();
+  const ids = new Set<number>();
+  const objects: Record<string, unknown>[] = [];
   for (const o of v.objects as Record<string, unknown>[]) {
     if (!o || typeof o !== 'object') throw bad();
     if (typeof o.id !== 'number' || typeof o.name !== 'string' || typeof o.color !== 'string') throw bad();
+    if (!Number.isSafeInteger(o.id) || ids.has(o.id)) throw bad();
+    ids.add(o.id);
     const d = o.data as { positions?: unknown; indices?: unknown } | undefined;
     if (!d || !(d.positions instanceof Float32Array) || d.positions.length % 3 !== 0) throw bad();
     if (!(d.indices instanceof Uint32Array) || d.indices.length % 3 !== 0) throw bad();
     const vertices = d.positions.length / 3;
     for (let i = 0; i < d.indices.length; i++) if (d.indices[i] >= vertices) throw bad();
     if (!numbers(o.position, 3) || !numbers(o.scale, 3) || !numbers(o.quaternion, 4)) throw bad();
+    // Cosmetic fields are repaired rather than rejecting the whole drawing (on a copy: the record is left as it was).
+    const color = HEX_COLOR.test(o.color) ? o.color : FALLBACK_COLOR;
+    const clean: Record<string, unknown> = { ...o, color };
+    if (o.defaultColor !== undefined) clean.defaultColor = typeof o.defaultColor === 'string' && HEX_COLOR.test(o.defaultColor) ? o.defaultColor : color;
+    if (!Number.isSafeInteger(o.groupId)) delete clean.groupId;
+    if (o.hidden !== undefined && o.hidden !== true) clean.hidden = false;
+    objects.push(clean);
   }
   const measurements = v.measurements ?? [];
   if (!Array.isArray(measurements)) throw bad();
@@ -93,6 +119,7 @@ export function validateSaved(value: unknown): SavedScene {
   }
   return {
     ...(v as unknown as SavedScene),
+    objects: objects as unknown as ObjectState[],
     name: typeof v.name === 'string' ? v.name : 'scene',
     savedAt: typeof v.savedAt === 'number' ? v.savedAt : 0,
     measurements: measurements as SavedScene['measurements'],
@@ -198,6 +225,26 @@ export function pickSlot(
   return { use, prune };
 }
 
+/**
+ * Write a slot's meta record. If that fails, remove the old one instead: a stale
+ * time must not outlive the slot it described (a missing record is just read in full).
+ */
+async function putMeta(slotKey: string, savedAt: number): Promise<void> {
+  try {
+    await idbPut('autosave', META_PREFIX + slotKey, { savedAt });
+  } catch {
+    await deleteMeta(slotKey);
+  }
+}
+
+async function deleteMeta(slotKey: string): Promise<void> {
+  try {
+    await idbDelete('autosave', META_PREFIX + slotKey);
+  } catch {
+    // A leftover meta record of a missing slot is never looked at.
+  }
+}
+
 /** The saved scene to offer on start, or undefined when there is none or it is damaged. */
 export async function loadAutosave(): Promise<SavedScene | undefined> {
   let found = false;
@@ -206,11 +253,20 @@ export async function loadAutosave(): Promise<SavedScene | undefined> {
     const keys = (await idbKeys('autosave')).filter((k): k is string => typeof k === 'string' && k.startsWith(SLOT_PREFIX));
     const slots: { key: string; savedAt: number }[] = [];
     for (const key of keys) {
+      const meta = await idbGet<{ savedAt?: unknown }>('autosave', META_PREFIX + key);
+      if (meta && typeof meta.savedAt === 'number') {
+        slots.push({ key, savedAt: meta.savedAt });
+        continue;
+      }
+      // No meta record (saved before they existed): read the whole scene for its time.
       const v = await idbGet<{ savedAt?: unknown }>('autosave', key);
       if (v && typeof v.savedAt === 'number') slots.push({ key, savedAt: v.savedAt });
     }
     const { use, prune } = pickSlot(slots, own, await heldSlotKeys(), Date.now());
-    for (const key of prune) await idbDelete('autosave', key);
+    for (const key of prune) {
+      await idbDelete('autosave', key);
+      await deleteMeta(key);
+    }
     const from = use ?? LEGACY_KEY;
     const raw = await idbGet('autosave', from);
     if (raw) {
@@ -218,8 +274,14 @@ export async function loadAutosave(): Promise<SavedScene | undefined> {
       const saved = validateSaved(raw);
       // A slot of another (closed) tab, or the old single slot, now belongs to this tab.
       if (from !== own) {
-        await idbPut('autosave', own, raw);
-        await idbDelete('autosave', from);
+        try {
+          await idbPut('autosave', own, raw);
+          await putMeta(own, saved.savedAt);
+          await idbDelete('autosave', from);
+          await deleteMeta(from);
+        } catch {
+          // The move failed: the scene is still good, so offer it from where it is.
+        }
       }
       return saved;
     }
@@ -237,7 +299,9 @@ export async function loadAutosave(): Promise<SavedScene | undefined> {
 
 export async function clearAutosave(): Promise<void> {
   try {
-    await idbDelete('autosave', SLOT_PREFIX + (await claimTab()));
+    const own = SLOT_PREFIX + (await claimTab());
+    await idbDelete('autosave', own);
+    await deleteMeta(own);
     await idbDelete('autosave', LEGACY_KEY);
   } catch {
     // ignore
@@ -252,7 +316,9 @@ export async function clearAutosave(): Promise<void> {
 /** True when the scene was kept somewhere. */
 async function store(saved: SavedScene): Promise<boolean> {
   try {
-    await idbPut('autosave', SLOT_PREFIX + (await claimTab()), saved);
+    const key = SLOT_PREFIX + (await claimTab());
+    await idbPut('autosave', key, saved);
+    await putMeta(key, saved.savedAt);
     return true;
   } catch {
     // IndexedDB unavailable: try localStorage (may be too small for big models).
@@ -321,14 +387,29 @@ export class Autosave {
     }
   }
 
-  /** Save now; false when nothing could be stored. An empty scene just clears the save. */
+  /**
+   * Save now; false when nothing could be stored. A drawing with nothing at all
+   * just clears the save. Changes made while the write is running stay unsaved.
+   */
   async saveNow(): Promise<boolean> {
-    if (this.doc.objects.length === 0 && this.doc.measurements.length === 0) {
+    this.dirty = false;
+    let ok = false;
+    try {
+      ok = await this.write();
+    } finally {
+      if (!ok) this.dirty = true; // nothing was stored: try again next time
+    }
+    return ok;
+  }
+
+  private async write(): Promise<boolean> {
+    const extras: Record<string, unknown> = {};
+    for (const [k, fn] of this.extras) extras[k] = fn();
+    const saved = toSaved(this.doc.exportState(), this.name(), extras);
+    if (!hasSavedContent(saved)) {
       await clearAutosave();
       return true;
     }
-    const extras: Record<string, unknown> = {};
-    for (const [k, fn] of this.extras) extras[k] = fn();
-    return store(toSaved(this.doc.exportState(), this.name(), extras));
+    return store(saved);
   }
 }

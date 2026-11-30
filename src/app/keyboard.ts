@@ -7,7 +7,7 @@ import type { FeatureBar } from '../ui/featureBar';
 import { viewClicks } from '../ui/interaction';
 import type { OverhangTool } from '../ui/overhangTool';
 import type { SplitTool } from '../ui/splitTool';
-import { isBusy, isLocked, isToolOpen, stopActiveTool } from '../ui/toolLock';
+import { isBusy, isLocked, stopActiveTool } from '../ui/toolLock';
 import { blockReason, LOCKED_MESSAGE } from '../ui/toolGuard';
 import type { EditActions } from './clipboard';
 import { REPEATABLE, setupRepeat } from './repeat';
@@ -65,6 +65,8 @@ export function setupKeyboard(ctx: KeyboardContext): void {
    * key presses is one undo step.
    */
   let lastNudge = 0;
+  /** The history version right after the checkpoint of the current burst: an undo or redo in between starts a new burst. */
+  let nudgeVersion = -1;
   function nudgeSelection(e: KeyboardEvent): void {
     const step = (settings.snapping ? settings.snapDistance : 0.1) * (e.shiftKey ? 10 : 1);
     const d = new THREE.Vector3(
@@ -73,7 +75,10 @@ export function setupKeyboard(ctx: KeyboardContext): void {
       e.key === 'PageUp' ? step : e.key === 'PageDown' ? -step : 0,
     );
     const now = performance.now();
-    if (now - lastNudge > 1000) doc.checkpoint();
+    if (now - lastNudge > 1000 || doc.historyVersion !== nudgeVersion) {
+      doc.checkpoint();
+      nudgeVersion = doc.historyVersion;
+    }
     lastNudge = now;
     for (const o of doc.selection) o.mesh.position.add(d);
     doc.emit('transform');
@@ -85,7 +90,8 @@ export function setupKeyboard(ctx: KeyboardContext): void {
   // else the selection clears. Dialogs close themselves.
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
-    if (document.querySelector('.menu:not([hidden]), .select-list, .view-popover:not([hidden])')) return; // the menu, list or popover closes itself
+    if (gizmo.dragging) return; // the drag cancels itself (see Gizmo.startDrag); the selection stays
+    if (document.querySelector('.menu:not([hidden]), .select-list, .view-popover:not([hidden]), #color-popover:not([hidden]), #color-picker:not([hidden])')) return; // the menu, list, popover or colour picker closes itself
     if (stopActiveTool() || crossSection.close() || overhangs.close()) {
       e.preventDefault();
       e.stopPropagation();
@@ -144,9 +150,9 @@ export function setupKeyboard(ctx: KeyboardContext): void {
     if (single && key === 'f') return run(ctx.fitView);
     if (single && key === 'h') return run(ctx.homeView);
     if (single && key === 'r') return run(repeatLastTool); // refuses itself while a tool is open
-    // Tool keys press the tool's button (so R can repeat them), only with no tool open.
+    // Tool keys press the tool's button (so R can repeat them), only while nothing locks the app (a light tool such as measuring locks nothing).
     const button = single ? TOOL_KEYS[key] : undefined;
-    if (button && (locked || isToolOpen())) return refuse();
+    if (button && locked) return refuse();
     if (button) {
       return run(() => {
         const el = document.querySelector<HTMLElement>(button)!;
@@ -156,10 +162,10 @@ export function setupKeyboard(ctx: KeyboardContext): void {
       });
     }
     // Arrow keys: an open tool (text) may use them to nudge;
-    // with no tool open they move the selection.
+    // with nothing locking the app they move the selection.
     if (e.key.startsWith('Arrow') || e.key === 'PageUp' || e.key === 'PageDown') {
       if (viewClicks.onKey?.(e)) return e.preventDefault();
-      if (doc.selection.length && !locked && !isToolOpen()) return run(() => nudgeSelection(e));
+      if (doc.selection.length && !locked) return run(() => nudgeSelection(e));
     }
   });
 }

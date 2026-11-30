@@ -20,6 +20,14 @@ export interface ReferenceData {
   opacity: number;
 }
 
+/** A stored picture is only restored when it is an image data URL and its numbers are real numbers. */
+function usablePicture(d: ReferenceData): boolean {
+  const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+  return typeof d.dataUrl === 'string' && d.dataUrl.startsWith('data:image/')
+    && finite(d.width) && finite(d.height) && finite(d.opacity)
+    && Array.isArray(d.h) && d.h.length === 9 && d.h.every(finite);
+}
+
 /**
  * A picture lying on the ground to model on top of (a scanned drawing, a
  * photo). It can be moved, turned, faded, scaled from two points with a
@@ -100,18 +108,24 @@ export class ReferenceImage {
 
   restore(value: unknown): void {
     const d = value as ReferenceData | null | undefined;
-    this.set(d && d.dataUrl ? d : null);
+    this.set(d && usablePicture(d) ? d : null);
   }
 
   private async load(file: File): Promise<void> {
     if (!file.type.startsWith('image/')) return this.toast('Choose an image file (PNG, JPEG…)');
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result));
-      r.onerror = () => reject(r.error);
-      r.readAsDataURL(file);
-    });
-    const img = await this.decode(dataUrl);
+    let dataUrl: string;
+    let img: HTMLImageElement;
+    try {
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+      });
+      img = await this.decode(dataUrl);
+    } catch (err) {
+      return this.toast(err instanceof Error ? err.message : 'Could not read that picture');
+    }
     const s = START_WIDTH / img.width;
     // Centred on the origin, picture "up" pointing along +Y (v runs down the picture).
     const h: H = [s, 0, (-img.width / 2) * s, 0, -s, (img.height / 2) * s, 0, 0, 1];
@@ -176,6 +190,9 @@ export class ReferenceImage {
         this.mesh.material.opacity = this.data.opacity;
         this.mesh.material.needsUpdate = true;
         this.rebuild();
+      }, (err) => {
+        if (this.data?.dataUrl !== data.dataUrl) return; // replaced meanwhile
+        this.toast(err instanceof Error ? err.message : 'Could not read that picture');
       });
     }
     this.changed();

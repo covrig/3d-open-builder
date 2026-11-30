@@ -75,6 +75,8 @@ export interface FeatureSpec<R> {
   compute(values: Values, signal: AbortSignal): Promise<R | null>;
   /** Objects to show as the preview. */
   show(result: R): THREE.Object3D[];
+  /** Called with the result when Apply is pressed, before the bar closes: false keeps the tool open (it says why itself). */
+  canApply?(result: R): boolean;
   apply(result: R, values: Values): void;
   /** Called when the bar closes (Apply or Cancel). */
   onClose?(): void;
@@ -260,8 +262,9 @@ export class FeatureBar {
     if (f.type !== 'number') return input.value;
     // An empty or non-numeric entry keeps the previous value; others are held to the field's limits.
     const text = input.value.trim();
-    const typed = parseNumber(text) * mmPerShown(f);
     const previous = this.values[f.key];
+    // Text that is just how the previous value is shown (rounded, in inches say) is not a new entry: keep the exact value.
+    const typed = typeof previous === 'number' && text === shown(f, previous) ? previous : parseNumber(text) * mmPerShown(f);
     let v = Number.isFinite(typed) ? typed : typeof previous === 'number' ? previous : Number(f.value);
     if (f.min !== undefined) v = Math.max(f.min, v);
     if (f.max !== undefined) v = Math.min(f.max, v);
@@ -410,6 +413,7 @@ export class FeatureBar {
       return;
     }
     const result = this.result;
+    if (spec.canApply && !spec.canApply(result)) return;
     const values = { ...this.values };
     this.close();
     spec.apply(result, values);

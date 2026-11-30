@@ -5,6 +5,8 @@ import { friendlyError } from '../app/messages';
 import type { SceneDocument, SceneObject } from '../scene/document';
 import { MM_PER_UNIT, settings, updateUi, type Unit } from '../settings';
 import { parseNumber } from './numberInputs';
+import { BUSY_MESSAGE } from './toolGuard';
+import { isBusy, setBusy } from './toolLock';
 
 const STATUS_ICON = { pass: '✓', warn: '!', fail: '✕' } as const;
 const NOTHING = 'Nothing needed repairing';
@@ -226,13 +228,27 @@ export class CheckTools {
 
   private async orientBest(): Promise<void> {
     if (this.doc.selection.length !== 1) return this.toast('Select one object');
+    if (isBusy()) return this.toast(BUSY_MESSAGE);
     const obj = this.doc.selection[0];
+    // Like the other background jobs: the app is busy meanwhile, and the result is dropped if the object changed.
+    const stamp = () => {
+      obj.mesh.updateMatrixWorld();
+      return { data: obj.data, matrix: [...obj.mesh.matrixWorld.elements] };
+    };
+    setBusy(true);
     try {
+      const before = stamp();
       const r = await runOp('check', { item: this.doc.placed(obj), minWall: settings.ui.minWall });
+      const after = stamp();
+      if (!this.doc.objects.includes(obj) || before.data !== after.data || before.matrix.some((v, k) => v !== after.matrix[k])) {
+        return this.toast('The objects changed while computing; nothing was applied');
+      }
       if (!r.suggestedDown) return this.toast('It is already in the best orientation');
       this.orient(obj, r.suggestedDown);
     } catch (err) {
       this.toast(friendlyError(err));
+    } finally {
+      setBusy(false);
     }
   }
 

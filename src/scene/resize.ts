@@ -71,22 +71,45 @@ export function stretchMatrix(f: V3, anchor: V3): THREE.Matrix4 {
 }
 
 /**
+ * After a stretch replaced an object's mesh (see stretchWorld), measurement points on it (kept in the
+ * object's own coordinates) would jump: give each one the spot where the stretch puts its old world
+ * position (the old position stretched by f about the anchor), in the new coordinates of the object.
+ */
+export function remapMeasurements(
+  doc: Pick<SceneDocument, 'measurements' | 'setMeasurements'>,
+  obj: SceneObject,
+  before: Placement,
+  after: Placement,
+  f: V3,
+  anchor: V3,
+): void {
+  if (!doc.measurements.some((m) => m.points.some((p) => p.objectId === obj.id))) return;
+  const matrix = (p: Placement) => new THREE.Matrix4().compose(new THREE.Vector3(...p.position), new THREE.Quaternion(...p.quaternion), new THREE.Vector3(...p.scale));
+  const oldWorld = matrix(before);
+  const toLocal = matrix(after).invert();
+  const stretch = stretchMatrix(f, anchor);
+  doc.setMeasurements(doc.measurements.map((m) => (m.points.some((p) => p.objectId === obj.id)
+    ? { ...m, points: m.points.map((p) => (p.objectId === obj.id ? { ...p, local: p.local.clone().applyMatrix4(oldWorld).applyMatrix4(stretch).applyMatrix4(toLocal) } : p)) }
+    : m)));
+}
+
+/**
  * Stretch objects by per-axis factors along the world axes. The bottom of the
  * selection stays where it is and the middle of its footprint stays put.
  * A turned object gets its mesh changed (see stretchWorld). Used by the size
  * fields and by typing a measured distance.
  */
-export function scaleObjects(doc: Pick<SceneDocument, 'worldBox' | 'setData'>, objs: SceneObject[], f: THREE.Vector3): void {
+export function scaleObjects(doc: Pick<SceneDocument, 'worldBox' | 'setData' | 'measurements' | 'setMeasurements'>, objs: SceneObject[], f: THREE.Vector3): void {
   const box = doc.worldBox(objs);
   const anchor: V3 = [(box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, box.min.z];
   for (const o of objs) {
     const m = o.mesh;
-    const r = stretchWorld(
-      { data: o.data, position: m.position.toArray(), quaternion: m.quaternion.toArray() as Q4, scale: m.scale.toArray() },
-      [f.x, f.y, f.z],
-      anchor,
-    );
-    if (r.data !== o.data) doc.setData(o, r.data);
+    const before: Placement = { data: o.data, position: m.position.toArray(), quaternion: m.quaternion.toArray() as Q4, scale: m.scale.toArray() };
+    const r = stretchWorld(before, [f.x, f.y, f.z], anchor);
+    if (r.data !== o.data) {
+      doc.setData(o, r.data);
+      remapMeasurements(doc, o, before, r, [f.x, f.y, f.z], anchor);
+    }
     m.position.set(...r.position);
     m.quaternion.set(...r.quaternion);
     m.scale.set(...r.scale);

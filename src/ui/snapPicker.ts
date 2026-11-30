@@ -319,8 +319,9 @@ export class SnapPicker {
       }
     }
     const toLocal = (w: THREE.Vector3) => mesh.worldToLocal(w.clone());
-    const snapped = (local: THREE.Vector3, snap: SnapKind | null, px = 0, objectId: number | undefined = obj.id): Candidate => ({
-      point: { objectId, local },
+    // Without an owner argument the point belongs to the hit object; an explicit undefined (a world point) stays so.
+    const snapped = (local: THREE.Vector3, snap: SnapKind | null, px = 0, ...owner: [] | [objectId: number | undefined]): Candidate => ({
+      point: { objectId: owner.length ? owner[0] : obj.id, local },
       snap,
       px,
     });

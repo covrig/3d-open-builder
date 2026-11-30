@@ -3,8 +3,8 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { settings } from '../settings';
-import type { SceneDocument } from './document';
-import { isAxisAligned, stretchMatrix, stretchWorld } from './resize';
+import type { SceneDocument, SceneObject } from './document';
+import { isAxisAligned, remapMeasurements, stretchMatrix, stretchWorld } from './resize';
 import type { Viewport } from './viewport';
 
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
@@ -407,6 +407,12 @@ export class Gizmo {
         // Axes pointing at the camera look short on screen; shrink their arrow to match.
         const f = THREE.MathUtils.clamp(pxPerMm / maxPx, 0.35, 1);
         const at = s0.clone().addScaledVector(u, (OFFSET + (ARROW_LENGTH / 2)) * f);
+        // An axis pointing (almost) at the camera has no usable drag distance (a few pixels would move the object
+        // metres): hide the arrow, as for the Size arrows. While a drag is on, nothing appears or disappears.
+        if (!this.drag) {
+          const hide = pxPerMm * ref < 12;
+          for (const e of [h.el, h.touch]) if (e) e.style.display = hide ? 'none' : '';
+        }
         place(h.el, at, u, f);
         Object.assign(h, { sign, u, pxPerMm });
       }
@@ -515,6 +521,7 @@ export class Gizmo {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    if (this.drag) return; // a second finger or button while a drag runs: the running drag stays the only one
     const targets = this.targetMeshes();
     const box = this.targetBox();
     const center = box.getCenter(new THREE.Vector3());
@@ -550,11 +557,22 @@ export class Gizmo {
     const el = e.currentTarget as SVGElement;
     el.setPointerCapture(e.pointerId);
     this.svg.classList.add('dragging');
-    const move = (ev: PointerEvent) => this.onDrag(this.local(ev));
+    const pointerId = e.pointerId;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) this.onDrag(this.local(ev));
+    };
+    // Esc cancels the drag (and is used up: it must not clear the selection too).
+    const escape = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      end(true);
+    };
     const end = (cancelled: boolean) => {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', cancel);
+      document.removeEventListener('keydown', escape, true);
       this.svg.classList.remove('dragging');
       const d = this.drag;
       this.drag = undefined;
@@ -564,11 +582,16 @@ export class Gizmo {
       }
       this.changed();
     };
-    const up = () => end(false);
-    const cancel = () => end(true);
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) end(false);
+    };
+    const cancel = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) end(true);
+    };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', cancel);
+    document.addEventListener('keydown', escape, true);
   }
 
   /**
@@ -578,40 +601,44 @@ export class Gizmo {
   private restOnPlate(d: DragState): void {
     if (!d.checkpointed || d.handle.kind !== 'scale' || d.handle.axis !== 2 || d.handle.sign > 0) return;
     for (const o of d.targets) o.updateMatrixWorld(true);
-    const lift = -this.targetBox().min.z;
+    const lift = -this.doc.worldBox(d.targets.map((t) => this.doc.byMesh(t)).filter((o): o is SceneObject => o !== undefined)).min.z;
     if (lift > 1e-6) for (const o of d.targets) o.position.z += lift;
   }
 
   /**
-   * End of a per-axis stretch. Turned objects were only shown stretched (by a
-   * matrix); on release they get their mesh changed once. When the drag is
-   * cancelled, everything goes back to how it started.
+   * End of a drag. Turned objects were only shown stretched (by a matrix); on
+   * release they get their mesh changed once. When the drag is cancelled (any
+   * kind), everything goes back to how it started and its undo step is dropped.
    */
   private finishStretch(d: DragState, cancelled: boolean): void {
-    if (!d.stretch) return;
-    d.targets.forEach((mesh, i) => {
-      if (d.previewed[i]) mesh.matrixAutoUpdate = true;
-      if (cancelled) {
+    if (cancelled) {
+      d.targets.forEach((mesh, i) => {
+        if (d.previewed[i]) mesh.matrixAutoUpdate = true;
         mesh.position.copy(d.positions[i]);
         mesh.quaternion.copy(d.quaternions[i]);
         mesh.scale.copy(d.scales[i]);
         mesh.updateMatrix();
         mesh.matrixWorldNeedsUpdate = true;
-        return;
-      }
+      });
+      if (d.checkpointed) this.doc.dropCheckpoint();
+      return;
+    }
+    if (!d.stretch) return;
+    d.targets.forEach((mesh, i) => {
+      if (d.previewed[i]) mesh.matrixAutoUpdate = true;
       const obj = this.doc.byMesh(mesh);
       if (!d.previewed[i] || !obj) return;
-      const r = stretchWorld(
-        {
-          data: obj.data,
-          position: d.positions[i].toArray() as [number, number, number],
-          quaternion: d.quaternions[i].toArray() as [number, number, number, number],
-          scale: d.scales[i].toArray() as [number, number, number],
-        },
-        d.stretch!.f,
-        d.stretch!.anchor,
-      );
-      if (r.data !== obj.data) this.doc.setData(obj, r.data);
+      const before = {
+        data: obj.data,
+        position: d.positions[i].toArray() as [number, number, number],
+        quaternion: d.quaternions[i].toArray() as [number, number, number, number],
+        scale: d.scales[i].toArray() as [number, number, number],
+      };
+      const r = stretchWorld(before, d.stretch!.f, d.stretch!.anchor);
+      if (r.data !== obj.data) {
+        this.doc.setData(obj, r.data);
+        remapMeasurements(this.doc, obj, before, r, d.stretch!.f, d.stretch!.anchor);
+      }
       mesh.position.set(...r.position);
       mesh.quaternion.set(...r.quaternion);
       mesh.scale.set(...r.scale);
@@ -619,7 +646,8 @@ export class Gizmo {
   }
 
   private onDrag(p: THREE.Vector2): void {
-    const d = this.drag!;
+    const d = this.drag;
+    if (!d) return;
     if (!d.checkpointed) {
       if (p.distanceTo(d.start) < 2) return;
       // Nothing has moved yet, so this saves the pre-drag state for undo.

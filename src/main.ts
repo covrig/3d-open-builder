@@ -3,7 +3,7 @@ import './style.css';
 import type { BooleanOp } from './geometry/booleans';
 import { loadManifold } from './geometry/loadManifold';
 import { cancelAll, onBusyChange, runOp } from './geometry/workerClient';
-import { Autosave, clearAutosave, loadAutosave, restoreChoice } from './app/autosave';
+import { Autosave, clearAutosave, hasSavedContent, loadAutosave, restoreChoice } from './app/autosave';
 import { setupEditActions, duplicateRow, removeRow } from './app/clipboard';
 import { setupFileActions } from './app/fileActions';
 import { setupKeyboard } from './app/keyboard';
@@ -398,7 +398,6 @@ autosave.extras.set('reference', () => reference.serialize());
 /** Save in the browser right away (Menu → Save, Ctrl+S); it also saves on its own every minute. */
 const saveNow = () => void autosave.saveNow().then((ok) => {
   if (!ok) return toast('Could not save in this browser (its storage is blocked or full). Use Export or Save project to keep your work.');
-  autosave.markClean();
   toast('Saved in this browser. To keep a file, use Export 3MF.');
 });
 on('[data-action="save"]', saveNow);
@@ -449,12 +448,12 @@ function addStarter(): void {
 /** On start, offer to continue with the autosaved scene, or start with a torus when there is none. */
 async function offerRestore(): Promise<void> {
   const saved = await loadAutosave();
-  if (!saved || saved.objects.length === 0) return addStarter();
+  if (!saved || !hasSavedContent(saved)) return addStarter();
   autosave.suspend(true);
   const dialog = $<HTMLDialogElement>('#restore-dialog');
   const n = saved.objects.length;
   $('#restore-text').textContent =
-    `The last scene (${n} object${n > 1 ? 's' : ''}, saved ${new Date(saved.savedAt).toLocaleString()}) was kept in this browser.`;
+    `The last scene (${n} object${n === 1 ? '' : 's'}, saved ${new Date(saved.savedAt).toLocaleString()}) was kept in this browser.`;
   dialog.returnValue = '';
   // Esc must not count as an answer: only the two buttons close this question.
   dialog.addEventListener('cancel', (e) => e.preventDefault());

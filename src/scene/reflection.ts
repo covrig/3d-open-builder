@@ -57,7 +57,7 @@ export class Reflection {
       copy.geometry = mesh.geometry;
       // The renderer only refreshes mesh.matrix while drawing, after this runs:
       // without this the copy shows the last frame's place and lags a move.
-      mesh.updateMatrix();
+      if (mesh.matrixAutoUpdate) mesh.updateMatrix();
       copy.matrix.copy(mesh.matrix);
       copy.matrixWorldNeedsUpdate = true;
       copy.visible = mesh.visible;

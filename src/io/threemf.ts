@@ -42,7 +42,7 @@ export function build3mfModel(items: ColoredPlacedMesh[]): string {
   out.push('<resources>');
   out.push('<basematerials id="1">');
   for (const item of items) {
-    out.push(`<base name="${escapeXml(item.name)}" displaycolor="${item.color.toUpperCase()}FF"/>`);
+    out.push(`<base name="${escapeXml(item.name)}" displaycolor="${escapeXml(item.color.toUpperCase())}FF"/>`);
   }
   out.push('</basematerials>');
   items.forEach((item, index) => {

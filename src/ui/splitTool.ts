@@ -4,7 +4,7 @@ import { runOp } from '../geometry/workerClient';
 import type { SceneDocument, SceneObject } from '../scene/document';
 import { AXIS_COLORS, type Gizmo } from '../scene/gizmo';
 import type { Viewport } from '../scene/viewport';
-import { fromUnit, settings, toUnit } from '../settings';
+import { fromUnit, settings, settingsEvents, toUnit } from '../settings';
 import { hideHint, showHint } from './hint';
 import { parseNumber } from './numberInputs';
 import { beginTool, endTool } from './toolLock';
@@ -51,6 +51,16 @@ export class SplitTool {
   private readonly ghostMaterial: THREE.MeshBasicMaterial;
   private readonly keepClip = new THREE.Plane();
   private readonly dropClip = new THREE.Plane();
+  /** The unit the number field, range and label show */
+  private shownUnit = settings.unit;
+  /** While the tool is open: a new unit in the settings (or the transform bar) re-writes the field, range and label. */
+  private readonly onSettings = (): void => {
+    if (!this.active || settings.unit === this.shownUnit) return;
+    this.shownUnit = settings.unit;
+    this.bar.querySelector('.unit')!.textContent = settings.unit;
+    this.updatePlane(false);
+    this.value.value = String(Math.round(toUnit(this.offset) * 100) / 100);
+  };
 
   constructor(
     private readonly viewport: Viewport,
@@ -135,6 +145,8 @@ export class SplitTool {
     if (this.doc.selection.length === 0) return this.toast('Select the objects to split');
     beginTool('split', () => this.stop());
     this.targets = [...this.doc.selection];
+    this.shownUnit = settings.unit;
+    settingsEvents.addEventListener('change', this.onSettings);
     this.gizmo.enabled = false;
     // Everything not being split fades back, so the split objects stand out.
     this.doc.setFaded(this.doc.objects.filter((o) => !this.targets.includes(o) && !o.hidden));
@@ -155,6 +167,7 @@ export class SplitTool {
     // Only an open Split may clear the fading (stop() is also called when it isn't open).
     if (this.active) this.doc.setFaded(null);
     endTool('split');
+    settingsEvents.removeEventListener('change', this.onSettings);
     this.showDropped(false);
     this.targets = [];
     this.gizmo.enabled = true;

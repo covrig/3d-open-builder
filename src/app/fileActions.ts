@@ -237,10 +237,28 @@ export function setupFileActions(ctx: FileActionsContext): FileActions {
   async function restoreSaved(saved: SavedScene): Promise<void> {
     const valid = validateSaved(saved); // before anything is cleared: a bad record must not wipe the scene
     ctx.stopTools();
-    doc.loadState(fromSaved(valid));
-    ctx.setSceneName(valid.name);
-    lastExportName = null;
-    ctx.restoreExtras(valid.extras ?? {});
+    // What is shown now, to put back if loading the new drawing fails part way.
+    const oldState = doc.exportState();
+    const oldExtras: Record<string, unknown> = {};
+    for (const [key, fn] of autosave.extras) oldExtras[key] = fn();
+    const oldName = ctx.getSceneName();
+    const oldExportName = lastExportName;
+    try {
+      doc.loadState(fromSaved(valid));
+      ctx.setSceneName(valid.name);
+      lastExportName = null;
+      ctx.restoreExtras(valid.extras ?? {});
+    } catch (err) {
+      try {
+        doc.loadState(oldState);
+        ctx.setSceneName(oldName);
+        lastExportName = oldExportName;
+        ctx.restoreExtras(oldExtras);
+      } catch {
+        // Could not put it back either; report the original problem.
+      }
+      throw err;
+    }
     if (doc.objects.length > 0) viewport.fit(doc.worldBox(doc.objects));
     else viewport.fit();
   }
@@ -439,6 +457,15 @@ export function setupFileActions(ctx: FileActionsContext): FileActions {
     if (files.length === 0) return;
     if (isLocked() || isBusy()) return toast(LOCKED_MESSAGE);
     void openFiles(files);
+  });
+  // A file dropped anywhere else must not make the browser leave the page to show it.
+  // These only cancel the default; the 3D view's own handlers above do the opening.
+  const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  document.addEventListener('dragover', (e) => {
+    if (carriesFiles(e)) e.preventDefault();
+  });
+  document.addEventListener('drop', (e) => {
+    if (carriesFiles(e)) e.preventDefault();
   });
 
   return {

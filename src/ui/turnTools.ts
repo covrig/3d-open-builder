@@ -257,6 +257,11 @@ export class TurnTools {
         }
         return out;
       },
+      canApply: (r) => {
+        if (r.ready) return true;
+        this.toast('Pick the points first');
+        return false;
+      },
       apply: (r) => {
         if (!r.ready) return this.toast('Pick the points first');
         if (!r.flipped.every((f) => doc.objects.includes(f.obj))) return;

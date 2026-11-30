@@ -4,7 +4,7 @@ import { cutSegments } from '../geometry/sectionCut';
 import { edgeMaterial, type SceneDocument, type SceneObject } from '../scene/document';
 import type { Gizmo } from '../scene/gizmo';
 import type { Viewport } from '../scene/viewport';
-import { fromUnit, settings, toUnit } from '../settings';
+import { fromUnit, settings, settingsEvents, toUnit } from '../settings';
 import { parseNumber } from './numberInputs';
 import { beginViewTool, endViewTool } from './toolLock';
 
@@ -45,6 +45,16 @@ export class CrossSection {
   private readonly bar = document.querySelector<HTMLElement>('#section-bar')!;
   private readonly range = this.bar.querySelector<HTMLInputElement>('#section-range')!;
   private readonly value = this.bar.querySelector<HTMLInputElement>('#section-value')!;
+  /** The unit the number field, range and label show */
+  private shownUnit = settings.unit;
+  /** While the section is open: a new unit in the settings (or the transform bar) re-writes the field, range and label. */
+  private readonly onSettings = (): void => {
+    if (!this.on || settings.unit === this.shownUnit) return;
+    this.shownUnit = settings.unit;
+    this.setRange();
+    this.setOffset(this.offset);
+    this.value.value = String(Math.round(toUnit(this.offset) * 100) / 100);
+  };
 
   constructor(
     private readonly viewport: Viewport,
@@ -79,6 +89,8 @@ export class CrossSection {
     beginViewTool('section', () => this.close());
     this.gizmo.enabled = false;
     this.on = true;
+    this.shownUnit = settings.unit;
+    settingsEvents.addEventListener('change', this.onSettings);
     this.bar.hidden = false;
     this.group.visible = true;
     this.doc.setClipping([this.plane]);
@@ -90,6 +102,7 @@ export class CrossSection {
   close(): boolean {
     if (!this.on) return false;
     this.on = false;
+    settingsEvents.removeEventListener('change', this.onSettings);
     endViewTool('section');
     this.gizmo.enabled = true;
     this.bar.hidden = true;
@@ -130,12 +143,18 @@ export class CrossSection {
     for (const b of this.bar.querySelectorAll<HTMLButtonElement>('[data-section-axis]')) {
       b.classList.toggle('active', Number(b.dataset.sectionAxis) === axis);
     }
+    const [lo, hi] = this.setRange();
+    this.setOffset((lo + hi) / 2);
+  }
+
+  /** Range min, max and step and the unit label, in the current unit. */
+  private setRange(): [number, number] {
     const [lo, hi] = this.limits();
     this.range.min = String(toUnit(lo));
     this.range.max = String(toUnit(hi));
     this.range.step = String(toUnit(Math.max((hi - lo) / 400, 0.01)));
     this.bar.querySelector('.unit')!.textContent = settings.unit;
-    this.setOffset((lo + hi) / 2);
+    return [lo, hi];
   }
 
   private setOffset(offset: number): void {

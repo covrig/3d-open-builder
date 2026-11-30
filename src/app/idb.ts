@@ -10,15 +10,38 @@ const STORES: Store[] = ['clipboard', 'autosave'];
 let opening: Promise<IDBDatabase> | undefined;
 
 function db(): Promise<IDBDatabase> {
-  opening ??= new Promise((resolve, reject) => {
+  if (opening) return opening;
+  const attempt: Promise<IDBDatabase> = new Promise((resolve, reject) => {
+    let settled = false;
+    const give = (err: unknown) => {
+      settled = true;
+      reject(err);
+    };
     const req = indexedDB.open(DB_NAME, VERSION);
     req.onupgradeneeded = () => {
       for (const s of STORES) if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const d = req.result;
+      if (settled) return d.close(); // given up on while it was blocked: do not keep it open
+      settled = true;
+      // Another tab wants to upgrade the database: let go, and open again next time.
+      d.onversionchange = () => {
+        d.close();
+        if (opening === attempt) opening = undefined;
+      };
+      resolve(d);
+    };
+    req.onerror = () => give(req.error);
+    // Another tab keeps an older version open. Callers have their own fallbacks, so fail rather than wait.
+    req.onblocked = () => give(new Error('The browser storage is blocked by another open tab.'));
   });
-  return opening;
+  opening = attempt;
+  // A failed attempt (also an open() that threw) is not kept: the next call tries again.
+  attempt.catch(() => {
+    if (opening === attempt) opening = undefined;
+  });
+  return attempt;
 }
 
 function run<T>(store: Store, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {

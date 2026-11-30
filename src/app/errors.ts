@@ -36,6 +36,8 @@ export function installErrorHandlers(handlers: ErrorHandlers): void {
   window.addEventListener('error', (e) => {
     // Resource load errors (e.g. an image) have no error object; ignore those.
     if (!e.error && !e.message) return;
+    // Browsers report this harmless layout notice as an error; nothing is wrong.
+    if (/ResizeObserver loop/.test(String(e.message))) return;
     fatal(e.error instanceof Error ? e.error.message : String(e.message));
   });
   window.addEventListener('unhandledrejection', (e) => {

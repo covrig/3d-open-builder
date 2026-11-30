@@ -728,7 +728,7 @@ export function surfaceTexture(wasm: ManifoldToplevel, item: PlacedMesh, o: Surf
       }
       const frame = frameOf(face.normal, face.centre);
       const outline = keep(outlineOf(wasm, world, face, frame, face.centre));
-      const inset = keep(o.margin > 0 ? outline.offset(-o.margin, 'Miter', 2) : outline);
+      const inset = o.margin > 0 ? keep(outline.offset(-o.margin, 'Miter', 2)) : outline;
       if (inset.isEmpty()) {
         if (o.faces === 'one') throw new Error('The margin leaves no room on this face. Use a smaller margin.');
         continue;

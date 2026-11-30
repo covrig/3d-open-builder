@@ -17,9 +17,10 @@ export class ColorPopover {
   private readonly el: HTMLElement;
   private readonly custom: HTMLButtonElement;
   private readonly customDot: HTMLElement;
-  private targets: SceneObject[] = [];
-  /** Objects waiting for "Copy from object": the next object clicked in the view gives its colour. */
-  pickingFor: SceneObject[] | null = null;
+  /** Ids, not objects: undo, redo and delete rebuild every object, so they are looked up again when used. */
+  private targetIds: number[] = [];
+  /** Ids of the objects waiting for "Copy from object": the next object clicked in the view gives its colour. */
+  pickingFor: number[] | null = null;
 
   constructor(
     private readonly doc: SceneDocument,
@@ -42,14 +43,17 @@ export class ColorPopover {
     this.custom.addEventListener('click', () => this.pickCustom());
     this.el.querySelector('[data-action="eyedropper"]')!.addEventListener('click', () => {
       beginTool('eyedropper', () => this.finishPick(undefined), false);
-      this.pickingFor = this.targets;
+      this.pickingFor = this.targetIds;
       this.close();
       this.onPickStart(true);
     });
     this.el.querySelector('[data-action="reset-color"]')!.addEventListener('click', () => {
-      this.doc.transact(() => {
-        for (const o of this.targets) this.doc.setColor([o], o.defaultColor);
-      });
+      const targets = this.live(this.targetIds);
+      if (targets.length) {
+        this.doc.transact(() => {
+          for (const o of targets) this.doc.setColor([o], o.defaultColor);
+        });
+      }
       this.close();
     });
     document.addEventListener('pointerdown', (e) => {
@@ -63,8 +67,9 @@ export class ColorPopover {
   }
 
   open(anchor: HTMLElement, obj: SceneObject): void {
-    this.targets = this.doc.selection.includes(obj) ? [...this.doc.selection] : [obj];
-    const colors = new Set(this.targets.map((o) => o.color));
+    const targets = this.doc.selection.includes(obj) ? [...this.doc.selection] : [obj];
+    this.targetIds = targets.map((o) => o.id);
+    const colors = new Set(targets.map((o) => o.color));
     const only = colors.size === 1 ? [...colors][0] : undefined;
     for (const b of this.el.querySelectorAll<HTMLButtonElement>('.swatches button')) {
       b.classList.toggle('active', b.dataset.color === only);
@@ -78,6 +83,11 @@ export class ColorPopover {
     this.el.style.top = `${Math.max(8, Math.min(r.top - 10, window.innerHeight - p.height - 8))}px`;
   }
 
+  /** The objects with these ids as they are in the drawing now (some may be gone). */
+  private live(ids: number[]): SceneObject[] {
+    return ids.map((id) => this.doc.objects.find((o) => o.id === id)).filter((o): o is SceneObject => o !== undefined);
+  }
+
   close(): void {
     closeColorPicker();
     this.el.hidden = true;
@@ -85,14 +95,18 @@ export class ColorPopover {
 
   /** Custom colour: the colour changes live while the picker is dragged, as ONE undo step for the whole session. */
   private pickCustom(): void {
-    const targets = this.targets;
-    const colors = new Set(targets.map((o) => o.color));
+    const ids = this.targetIds;
+    const first = this.live(ids);
+    if (first.length === 0) return;
+    const colors = new Set(first.map((o) => o.color));
     let started = false;
     openColorPicker({
       anchor: this.custom,
-      value: colors.size === 1 ? [...colors][0] : targets[0].color,
+      value: colors.size === 1 ? [...colors][0] : first[0].color,
       beside: true,
       onInput: (hex) => {
+        const targets = this.live(ids);
+        if (targets.length === 0) return;
         // The checkpoint comes before the first change, so one undo restores the colours from before the picker opened.
         if (!started) {
           started = true;
@@ -105,17 +119,21 @@ export class ColorPopover {
   }
 
   private apply(color: string): void {
-    this.doc.transact(() => this.doc.setColor(this.targets, color));
+    const targets = this.live(this.targetIds);
+    if (targets.length) this.doc.transact(() => this.doc.setColor(targets, color));
     this.close();
   }
 
   /** Called with the object clicked in the view while "Copy from object" is active. */
   finishPick(source: SceneObject | undefined): void {
-    const targets = this.pickingFor;
+    const ids = this.pickingFor;
     this.pickingFor = null;
     endTool('eyedropper');
     this.onPickStart(false);
-    if (!source || !targets) return;
-    this.doc.transact(() => this.doc.setColor(targets, source.color));
+    if (!source || !ids) return;
+    const from = this.live([source.id])[0];
+    const targets = this.live(ids);
+    if (!from || targets.length === 0) return;
+    this.doc.transact(() => this.doc.setColor(targets, from.color));
   }
 }
