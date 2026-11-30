@@ -281,6 +281,81 @@ describe('typed turns in the transform bar', () => {
     expect(rb.mesh.position.x).toBeCloseTo(30, 5);
     expect(rb.mesh.rotation.z).toBeCloseTo(0, 6);
   });
+
+  describe('a group remembers its turn', () => {
+    it('after it is deselected and selected again', () => {
+      const { doc, inputs, type, a, b } = setup();
+      doc.group([a, b]);
+      doc.select(a, false);
+      type(2, '90');
+      doc.setSelection([]);
+      doc.select(b, false);
+      expect(inputs[2].value).toBe('90');
+      type(2, '45');
+      expect(a.mesh.rotation.z).toBeCloseTo(Math.PI / 4, 6);
+      expect(inputs[2].value).toBe('45');
+    });
+
+    it('but a selection that is not a group starts at 0 again', () => {
+      const { doc, inputs, type, a, b } = setup();
+      doc.setSelection([a, b]);
+      type(2, '90');
+      doc.setSelection([]);
+      doc.setSelection([a, b]);
+      expect(inputs[2].value).toBe('0');
+    });
+
+    it('two groups each keep their own turn', () => {
+      const { doc, inputs, type, a, b, c } = setup();
+      const d = doc.add('D', createPrimitive(wasm, 'cube', 10));
+      d.mesh.position.set(0, 120, 5);
+      doc.group([a, b]);
+      doc.group([c, d]);
+      doc.select(a, false);
+      type(2, '90');
+      doc.select(c, false);
+      expect(inputs[2].value).toBe('0');
+      type(2, '30');
+      doc.select(a, false);
+      expect(inputs[2].value).toBe('90');
+      doc.select(c, false);
+      expect(inputs[2].value).toBe('30');
+    });
+
+    it('starts at 0 again when one member was turned on its own', () => {
+      const { doc, inputs, type, a, b } = setup();
+      doc.group([a, b]);
+      doc.select(a, false);
+      type(2, '90');
+      doc.setSelection([]);
+      a.mesh.rotation.x += 0.5;
+      doc.select(a, false);
+      expect(inputs[2].value).toBe('0');
+    });
+
+    it('starts at 0 again when a member got a new shape', () => {
+      const { doc, inputs, type, a, b } = setup();
+      doc.group([a, b]);
+      doc.select(a, false);
+      type(2, '90');
+      doc.setSelection([]);
+      doc.setData(a, createPrimitive(wasm, 'cube', 12));
+      doc.select(a, false);
+      expect(inputs[2].value).toBe('0');
+    });
+
+    it('follows undo', () => {
+      const { doc, inputs, type, a, b } = setup();
+      doc.group([a, b]);
+      doc.select(a, false);
+      type(2, '90');
+      expect(inputs[2].value).toBe('90');
+      doc.undo();
+      expect(inputs[2].value).toBe('0');
+      doc.redo();
+      expect(inputs[2].value).toBe('90');
+    });
+  });
 });
 
 describe('hidden objects', () => {

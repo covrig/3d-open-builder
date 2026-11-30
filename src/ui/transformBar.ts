@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Gizmo, GizmoMode } from '../scene/gizmo';
+import type { MeshData } from '../geometry/meshData';
 import type { SceneDocument, SceneObject } from '../scene/document';
 import { fromUnit, lockEvents, setKeepProportions, settings, settingsEvents, toUnit, UNITS, updateSettings } from '../settings';
 import { scaleObjects } from '../scene/resize';
@@ -37,6 +38,12 @@ export class TransformBar {
    * their Roll/Pitch/Yaw is the turn since then (see groupTurn). Taken again whenever the selection changes.
    */
   private baseline = new Map<SceneObject, THREE.Quaternion>();
+  /**
+   * The same snapshot for a whole group, kept while the app stays open so a group remembers its turn after it
+   * is deselected (by group id, then object id; the shape is kept to tell a different object with the same id).
+   * Lost on reload. Not used for a selection that is not one whole group: it has nothing to attach a turn to.
+   */
+  private groupBases = new Map<number, Map<number, { q: THREE.Quaternion; data: MeshData }>>();
 
   constructor(
     private readonly el: HTMLElement,
@@ -93,7 +100,7 @@ export class TransformBar {
     });
 
     doc.addEventListener('selection', () => {
-      this.baseline = new Map(this.doc.selection.map((o) => [o, o.mesh.quaternion.clone()]));
+      this.takeBaseline();
       this.refresh();
     });
     doc.addEventListener('transform', () => this.refresh());
@@ -126,6 +133,33 @@ export class TransformBar {
    */
   private size(): THREE.Vector3 {
     return this.doc.worldBox(this.targets).getSize(new THREE.Vector3());
+  }
+
+  /**
+   * Start of the turn the fields show for the new selection: now, except for one whole group, which keeps the start
+   * it had before as long as it is still the same group turned as one piece (same members, same shapes, all members
+   * turned by the same amount since). After an edit that changes members separately it starts again at 0.
+   */
+  private takeBaseline(): void {
+    const sel = this.doc.selection;
+    const now = () => new Map(sel.map((o) => [o, o.mesh.quaternion.clone()]));
+    const gid = sel[0]?.groupId;
+    const wholeGroup = sel.length > 1 && gid !== undefined
+      && sel.every((o) => o.groupId === gid) && this.doc.withGroups(sel).length === sel.length;
+    if (!wholeGroup || gid === undefined) {
+      this.baseline = now();
+      return;
+    }
+    const saved = this.groupBases.get(gid);
+    if (saved && saved.size === sel.length && sel.every((o) => saved.get(o.id)?.data === o.data)) {
+      const turns = sel.map((o) => o.mesh.quaternion.clone().multiply(saved.get(o.id)!.q.clone().invert()));
+      if (turns.every((t) => t.angleTo(turns[0]) < 1e-5)) {
+        this.baseline = new Map(sel.map((o) => [o, saved.get(o.id)!.q]));
+        return;
+      }
+    }
+    this.baseline = now();
+    this.groupBases.set(gid, new Map(sel.map((o) => [o.id, { q: o.mesh.quaternion.clone(), data: o.data }])));
   }
 
   /**
