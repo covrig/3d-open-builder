@@ -66,12 +66,14 @@ const RAY_B: V3 = [-0.6362, 0.2712, -0.7239];
  * the solid's bounding box: odd means inside. Two rays must agree; if they do
  * not (one ran along an edge), a tiny cube at the point decides.
  */
-function pointInside(wasm: ManifoldToplevel, solid: Manifold, p: V3, reach: number): boolean {
+export function pointInside(wasm: ManifoldToplevel, solid: Manifold, p: V3, reach: number): boolean {
   const crossings = (d: V3) => solid.rayCast(p, [p[0] + d[0] * reach, p[1] + d[1] * reach, p[2] + d[2] * reach]).length;
   const a = crossings(RAY_A) % 2 === 1;
   const b = crossings(RAY_B) % 2 === 1;
   if (a === b) return a;
-  const cube = wasm.Manifold.cube([2e-4, 2e-4, 2e-4], true).translate(p);
+  const small = wasm.Manifold.cube([2e-4, 2e-4, 2e-4], true);
+  const cube = small.translate(p);
+  small.delete();
   const hit = solid.intersect(cube);
   const inside = hit.volume() > 0;
   cube.delete();

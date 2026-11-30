@@ -47,6 +47,18 @@ const TOOL_KEYS: Record<string, string> = {
 /** The element a key event is aimed at; the page body when its target is not an element (the document itself). */
 const targetElement = (e: Event): HTMLElement => (e.target instanceof HTMLElement ? e.target : document.body);
 
+/**
+ * The key a shortcut is read from: the lower-case e.key, except on a layout whose letters are not
+ * Latin (Cyrillic, Greek, ...), where it is the letter on that physical key (e.code "KeyZ" is "z").
+ * A Latin e.key always wins, so Dvorak and AZERTY keep their key caps.
+ */
+function shortcutKey(e: KeyboardEvent): string {
+  const key = e.key.toLowerCase();
+  if (!/^\p{L}$/u.test(key) || /^\p{Script=Latin}$/u.test(key)) return key;
+  const m = /^Key([A-Z])$/.exec(e.code);
+  return m ? m[1].toLowerCase() : key;
+}
+
 /** Keyboard shortcuts: Esc, Enter, copy and paste, undo, nudging, and the single-key tool shortcuts. */
 export function setupKeyboard(ctx: KeyboardContext): void {
   const { doc, gizmo, featureBar, splitTool, crossSection, overhangs, actions, toast } = ctx;
@@ -124,7 +136,7 @@ export function setupKeyboard(ctx: KeyboardContext): void {
     // Leave typing in fields and dialogs alone.
     if (t.closest('input, textarea, select, dialog')) return;
     const ctrl = e.ctrlKey || e.metaKey;
-    const key = e.key.toLowerCase();
+    const key = shortcutKey(e);
     const run = (fn: () => void) => {
       e.preventDefault();
       fn();

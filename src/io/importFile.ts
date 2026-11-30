@@ -115,7 +115,8 @@ async function import3mf(buffer: ArrayBuffer, name: string): Promise<ImportedPar
   const scale = threeMfUnitScale(new Uint8Array(buffer));
   const original = new Uint8Array(buffer);
   const repaired = repair3mfNamespaces(original);
-  const parts = checkParts(partsFromGroup(new ThreeMFLoader().parse(repaired === original ? buffer : repaired.slice().buffer), name));
+  // The weld distance is 1e-4 mm whatever the file's unit (the loader gives numbers in the file's own unit, scaled below).
+  const parts = checkParts(partsFromGroup(new ThreeMFLoader().parse(repaired === original ? buffer : repaired.slice().buffer), name, true, 1e-4 / scale));
   if (scale !== 1) {
     for (const p of parts) {
       const pos = p.data.positions;

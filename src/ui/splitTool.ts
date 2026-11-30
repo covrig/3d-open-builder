@@ -164,13 +164,14 @@ export class SplitTool {
   }
 
   stop(): void {
-    // Only an open Split may clear the fading (stop() is also called when it isn't open).
-    if (this.active) this.doc.setFaded(null);
+    // Only an open Split may clear the fading and give the gizmo back (stop() is also called when it isn't open).
+    const wasActive = this.active;
+    if (wasActive) this.doc.setFaded(null);
     endTool('split');
     settingsEvents.removeEventListener('change', this.onSettings);
     this.showDropped(false);
     this.targets = [];
-    this.gizmo.enabled = true;
+    if (wasActive) this.gizmo.enabled = true;
     this.bar.hidden = true;
     this.plane.visible = false;
     this.handleSvg.style.display = 'none';

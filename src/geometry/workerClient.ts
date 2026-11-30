@@ -57,6 +57,8 @@ interface Job {
   startedAt: number;
   /** Already rejected (its signal aborted while it ran); the late result is thrown away */
   dropped: boolean;
+  /** Set while a dropped job waits to be old enough to be stopped (see armSupersede) */
+  dropTimer?: ReturnType<typeof setTimeout>;
 }
 
 const defaultFactory = (): WorkerLike =>
@@ -104,7 +106,29 @@ function dropWorker(lane: Lane): void {
 }
 
 function release(job: Job): void {
+  if (job.dropTimer !== undefined) {
+    clearTimeout(job.dropTimer);
+    job.dropTimer = undefined;
+  }
   if (job.signal && job.onAbort) job.signal.removeEventListener('abort', job.onAbort);
+}
+
+/**
+ * A dropped job that is still young is let finish (it may be nearly done), but if
+ * something waits behind it, stop it once it has run SUPERSEDE_AFTER_MS, as an abort
+ * after that time would have. Nothing waiting: no timer.
+ */
+function armSupersede(lane: Lane): void {
+  const job = lane.running;
+  if (!job || !job.dropped || job.dropTimer !== undefined || lane.queue.length === 0) return;
+  job.dropTimer = setTimeout(() => {
+    job.dropTimer = undefined;
+    if (lane.running !== job || !job.dropped || lane.queue.length === 0) return;
+    lane.running = undefined;
+    dropWorker(lane);
+    notify();
+    pump(lane);
+  }, Math.max(0, SUPERSEDE_AFTER_MS - (now() - job.startedAt)) + 1);
 }
 
 /** Give the lane's worker the next waiting job, if it is idle. */
@@ -113,7 +137,16 @@ function pump(lane: Lane): void {
   const job = lane.queue.shift()!;
   lane.running = job;
   job.startedAt = now();
-  post(lane, job);
+  try {
+    post(lane, job);
+  } catch (e) {
+    // The worker could not be made or the message could not be sent (e.g. DataCloneError): fail this job, go on with the next.
+    lane.running = undefined;
+    release(job);
+    job.reject(e instanceof Error ? e : new Error(String(e)));
+    notify();
+    pump(lane);
+  }
 }
 
 function getWorker(lane: Lane): WorkerLike {
@@ -186,6 +219,7 @@ export function runOp<K extends OpName>(op: K, args: OpArgs<K>, options: boolean
     lane.queue.push(job);
     notify();
     pump(lane);
+    armSupersede(lane);
   });
 }
 
@@ -213,6 +247,7 @@ function abortJob(job: Job): void {
   // Nearly done: let it finish, and throw the result away when it arrives.
   job.dropped = true;
   notify();
+  armSupersede(lane);
 }
 
 /**
@@ -245,6 +280,7 @@ export function onBusyChange(listener: (busy: boolean) => void): void {
 /** Forget every job, the workers and the busy listeners (tests only). */
 export function resetWorkerClientForTests(): void {
   for (const lane of [userLane, backgroundLane]) {
+    if (lane.running) release(lane.running);
     lane.worker?.terminate();
     lane.worker = undefined;
     lane.sent = new Set();

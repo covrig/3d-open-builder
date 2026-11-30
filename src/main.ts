@@ -33,6 +33,7 @@ import { setupArrange, units } from './ui/arrange';
 import { hideHint, showHint, watchCorner, watchCovers, watchTopBars } from './ui/hint';
 import { setupDetailsPanel } from './ui/detailsPanel';
 import { setupItemsPanel } from './ui/itemsPanel';
+import { ClickTracker } from './ui/clickTracker';
 import { MeasureTool } from './ui/measureTool';
 import { CheckTools } from './ui/checkTools';
 import { FeatureBar } from './ui/featureBar';
@@ -47,11 +48,12 @@ import { setupMenus } from './ui/menu';
 import { setupSettingsDialog } from './ui/settingsDialog';
 import { SplitTool } from './ui/splitTool';
 import { setupTooltips } from './ui/tooltip';
-import { isBusy, isLocked, onlyViewLocked, onToolChange, setBusy } from './ui/toolLock';
+import { isBusy, isLocked, onlyViewLocked, onToolChange, setBusy, stopActiveTool } from './ui/toolLock';
 import { OverlapLines } from './ui/overlapLines';
 import { setupToolbarFit } from './ui/toolbarFit';
 import { BUSY_MESSAGE, setupToolGuard } from './ui/toolGuard';
 import { TransformBar } from './ui/transformBar';
+import { fillRestoreDialog } from './ui/restoreCard';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)];
@@ -395,6 +397,23 @@ const extraRestorers = new Map<string, (value: unknown) => void>();
 const reference = new ReferenceImage(viewport, doc, featureBar, toast, () => autosave.markDirty());
 autosave.extras.set('reference', () => reference.serialize());
 
+// A small picture of the drawing is kept with each autosave and shown in the Restore window. It is taken
+// after the document has been quiet for 2 s; a failed capture keeps the previous picture.
+let lastThumb: string | undefined;
+let thumbsOn = false; // off until start-up (the restore question) has settled
+let thumbTimer: number | undefined;
+function scheduleThumb(delayMs: number): void {
+  if (!thumbsOn) return;
+  clearTimeout(thumbTimer);
+  thumbTimer = window.setTimeout(() => {
+    viewport.capture(480).then((picture) => {
+      if (typeof picture === 'string') lastThumb = picture;
+    }, () => {});
+  }, delayMs);
+}
+autosave.thumb = () => lastThumb;
+for (const type of ['change', 'transform', 'history'] as const) doc.addEventListener(type, () => scheduleThumb(2000));
+
 /** Save in the browser right away (Menu → Save, Ctrl+S); it also saves on its own every minute. */
 const saveNow = () => void autosave.saveNow().then((ok) => {
   if (!ok) return toast('Could not save in this browser (its storage is blocked or full). Use Export or Save project to keep your work.');
@@ -412,6 +431,10 @@ const { openFiles, restoreSaved, markExported } = setupFileActions({
   toast,
   autosave,
   stopTools: () => {
+    // Everything Esc closes: the open tool, then the view panels (cross-section, overhangs).
+    stopActiveTool();
+    crossSection.close();
+    overhangs.close();
     splitTool.stop();
     measure.setKind(null);
   },
@@ -451,9 +474,11 @@ async function offerRestore(): Promise<void> {
   if (!saved || !hasSavedContent(saved)) return addStarter();
   autosave.suspend(true);
   const dialog = $<HTMLDialogElement>('#restore-dialog');
-  const n = saved.objects.length;
-  $('#restore-text').textContent =
-    `The last scene (${n} object${n === 1 ? '' : 's'}, saved ${new Date(saved.savedAt).toLocaleString()}) was kept in this browser.`;
+  try {
+    fillRestoreDialog(dialog, saved);
+  } catch {
+    // The details are only a nicety: the question still gets asked.
+  }
   dialog.returnValue = '';
   // Esc must not count as an answer: only the two buttons close this question.
   dialog.addEventListener('cancel', (e) => e.preventDefault());
@@ -461,6 +486,7 @@ async function offerRestore(): Promise<void> {
   await new Promise<void>((resolve) => dialog.addEventListener('close', () => resolve(), { once: true }));
   autosave.suspend(false);
   if (restoreChoice(dialog.returnValue) === 'discard') return clearAutosave();
+  lastThumb = saved.thumb; // keep the old picture until a new one is taken
   try {
     await restoreSaved(saved);
   } catch (err) {
@@ -490,10 +516,9 @@ setupKeyboard({ doc, gizmo, featureBar, splitTool, crossSection, overhangs, acti
 // A click selects (or places a measuring point); a drag turns the camera.
 // Gizmo handles sit in a layer above the canvas, so their clicks never get here.
 const canvas = viewport.renderer.domElement;
-let down: { x: number; y: number } | undefined;
-canvas.addEventListener('pointerdown', (e) => {
-  down = { x: e.clientX, y: e.clientY };
-});
+const clicks = new ClickTracker();
+canvas.addEventListener('pointerdown', (e) => clicks.down(e));
+canvas.addEventListener('pointercancel', (e) => clicks.cancel(e));
 const cursorReadout = setupCursorReadout(viewport);
 canvas.addEventListener('pointerleave', () => cursorReadout.hide());
 canvas.addEventListener('pointermove', (e) => {
@@ -503,7 +528,7 @@ canvas.addEventListener('pointermove', (e) => {
   measure.move(e.clientX, e.clientY);
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (e.button !== 0 || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+  if (!clicks.up(e)) return;
   if (viewClicks.onClick) return viewClicks.onClick(e);
   if (measure.active) return measure.click(e.clientX, e.clientY);
   // Inside a tool with Apply/Cancel, a click that isn't part of the tool's own
@@ -566,7 +591,11 @@ settingsEvents.addEventListener('change', () => {
 updateSections();
 updateDetails();
 updateShadows();
-void offerRestore();
+void offerRestore().finally(() => {
+  // The first drawing is on screen now: take a picture even if nothing gets edited.
+  thumbsOn = true;
+  scheduleThumb(500);
+});
 
 // Exposed for debugging in the browser console. The browser checks (scripts/browser-check.mjs) rely on these keys.
 Object.assign(window, { app: { doc, viewport, gizmo, wasm, openFiles, autosave, measure, crossSection, overhangs, overlaps } });

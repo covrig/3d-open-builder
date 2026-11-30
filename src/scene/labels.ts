@@ -2,11 +2,17 @@ import * as THREE from 'three';
 
 /** Text textures are reused by text + colour, so rulers can be rebuilt while dragging. */
 const cache = new Map<string, { texture: THREE.CanvasTexture; aspect: number }>();
+/** Most textures kept: the least recently used one is disposed beyond this (a drag shows a new text every frame). */
+const MAX_TEXTURES = 500;
 
 function textTexture(text: string, color: string) {
   const key = `${color}|${text}`;
   let entry = cache.get(key);
-  if (!entry) {
+  if (entry) {
+    // Used now: move it to the end of the (oldest first) order.
+    cache.delete(key);
+    cache.set(key, entry);
+  } else {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d')!;
     const font = '600 48px "Segoe UI", system-ui, sans-serif';
@@ -23,6 +29,12 @@ function textTexture(text: string, color: string) {
     texture.anisotropy = 4;
     entry = { texture, aspect: w / 64 };
     cache.set(key, entry);
+    // A label still showing an evicted texture keeps working: three.js uploads it again.
+    for (const [old, evicted] of cache) {
+      if (cache.size <= MAX_TEXTURES) break;
+      cache.delete(old);
+      evicted.texture.dispose();
+    }
   }
   return entry;
 }
@@ -53,10 +65,11 @@ const MAX_LABELS = 500;
 export function makeLabel(text: string, color: string, height: number, options: { own?: boolean } = {}): THREE.Mesh {
   const key = `${color}|${text}`;
   let entry = labelCache.get(key);
-  if (!entry) {
-    // Very many different texts (a long session): start the cache over. Labels
-    // still showing old entries keep working (three.js uploads them again).
-    if (labelCache.size >= MAX_LABELS) labelCache.clear();
+  if (entry) {
+    // Used now: move it to the end of the (oldest first) order.
+    labelCache.delete(key);
+    labelCache.set(key, entry);
+  } else {
     const { texture, aspect } = textTexture(text, color);
     entry = {
       geometry: new THREE.PlaneGeometry(aspect, 1),
@@ -65,6 +78,15 @@ export function makeLabel(text: string, color: string, height: number, options: 
       aspect,
     };
     labelCache.set(key, entry);
+    // Very many different texts (a long session): the least recently used are disposed.
+    // Labels still showing them keep working (three.js uploads them again). Materials
+    // cloned by `own` labels belong to those labels and are not touched.
+    for (const [old, evicted] of labelCache) {
+      if (labelCache.size <= MAX_LABELS) break;
+      labelCache.delete(old);
+      evicted.geometry.dispose();
+      evicted.material.dispose();
+    }
   }
   const mesh = new THREE.Mesh(entry.geometry, options.own ? entry.material.clone() : entry.material);
   mesh.scale.set(height, height, 1);

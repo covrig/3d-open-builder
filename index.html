@@ -27,8 +27,8 @@
           <button data-action="open" role="menuitem"><i data-lucide="folder-open"></i>Import 3D object <small>3MF, STL, OBJ</small></button>
           <button data-action="reference" role="menuitem"><i data-lucide="image"></i>Reference picture <small>a drawing or photo to build on</small></button>
           <hr />
-          <button data-action="export-3mf" role="menuitem"><i data-lucide="download"></i>Export 3MF <small>objects and colours</small></button>
-          <button data-action="export-stl" role="menuitem"><i data-lucide="download"></i>Export STL <small>one mesh, no colours</small></button>
+          <button data-action="export-3mf" role="menuitem"><i data-lucide="download"></i>Export 3MF (for printing) <small>objects and colours</small></button>
+          <button data-action="export-stl" role="menuitem"><i data-lucide="download"></i>Export STL (for printing) <small>one mesh, no colours</small></button>
           <hr />
           <button data-action="settings" role="menuitem"><i data-lucide="settings"></i>Settings</button>
           <button data-action="shortcuts" role="menuitem" class="mouse-only"><i data-lucide="keyboard"></i>Keyboard shortcuts <small>show on the view</small></button>
@@ -497,7 +497,7 @@
         <ul class="privacy-list">
           <li><strong>Your files stay on your computer.</strong> Files you open are read locally and never uploaded. Exports are saved directly to your computer.</li>
           <li><strong>No tracking.</strong> No analytics, cookies, ads or accounts.</li>
-          <li><strong>Your work and settings stay in your browser.</strong> Your autosaved drawings, copied objects and preferences (units, colours, snapping and panel order) are stored locally in this browser for next time. Clearing browser data removes them.</li>
+          <li><strong>Your work and settings stay in your browser.</strong> Your autosaved drawings (with a small picture of the last drawing, shown when you come back), copied objects and preferences (units, colours, snapping and panel order) are stored locally in this browser for next time. Clearing browser data removes them.</li>
         </ul>
         <p class="muted">
           The site is hosted on GitHub Pages. Like any web host, GitHub may log basic request
@@ -549,14 +549,18 @@
 
     <dialog id="restore-dialog">
       <form method="dialog">
-        <header class="restore-head">
-          <img src="icon.svg" width="40" height="40" alt="" />
+        <div class="restore-pic">
+          <img id="restore-img" alt="The last drawing" hidden />
+          <div id="restore-placeholder" aria-hidden="true"><i data-lucide="box"></i></div>
+        </div>
+        <div class="restore-body">
           <h2 id="restore-title">Continue where you left off?</h2>
-        </header>
-        <p id="restore-text" class="muted"></p>
+          <h3 id="restore-name">Your last drawing</h3>
+          <ul id="restore-chips"></ul>
+        </div>
         <footer>
-          <button value="discard" type="submit">Start empty</button>
-          <button value="restore" type="submit" class="primary">Restore</button>
+          <button value="discard" type="submit" class="restore-discard"><i data-lucide="trash-2"></i>Start empty</button>
+          <button value="restore" type="submit" class="primary restore-go" autofocus><i data-lucide="rotate-ccw"></i>Restore</button>
         </footer>
       </form>
     </dialog>

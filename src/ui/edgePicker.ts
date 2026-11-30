@@ -132,8 +132,10 @@ export class EdgePicker {
       if (!this.filter(s)) return;
       a3.set(...s.a);
       b3.set(...s.b);
-      const a = this.viewport.project(a3);
-      const b = this.viewport.project(b3);
+      const a = this.viewport.projectChecked(a3);
+      const b = this.viewport.projectChecked(b3);
+      // An end behind the camera would be projected mirrored: the segment can't be under the cursor.
+      if (!a || !b) return;
       const ab = b.clone().sub(a);
       const t = THREE.MathUtils.clamp(p.clone().sub(a).dot(ab) / Math.max(ab.lengthSq(), 1e-9), 0, 1);
       const d = a.clone().addScaledVector(ab, t).distanceTo(p);

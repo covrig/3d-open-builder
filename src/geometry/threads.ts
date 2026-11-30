@@ -231,7 +231,7 @@ function driveCutter(wasm: ManifoldToplevel, size: ThreadSize, head: BoltHead, d
       // 0.9 w across at the plate, narrowing upwards, so there is no flat roof to print.
       const tip = Math.min(depth + 0.25 * d, h - RECESS_ROOF);
       const rb = 0.9 * w, slope = (rb - 0.1) / tip;
-      const cone = keep(wasm.Manifold.cylinder(tip + below, rb + slope * below, 0.1, 16)).translate([0, 0, -below]);
+      const cone = keep(keep(wasm.Manifold.cylinder(tip + below, rb + slope * below, 0.1, 16)).translate([0, 0, -below]));
       return keep(keep(wing.add(cross)).add(cone));
     }
     default:

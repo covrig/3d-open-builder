@@ -257,13 +257,16 @@ export class SnapPicker {
     // Just past an object's outline, where its corners and edges are: the ray
     // misses by a pixel. Look a little around the cursor for the object and
     // take the point only if it snaps to something there.
+    // rayAt returns one shared raycaster that every call moves: keep a copy of the cursor's own ray for the snaps.
+    const cursorRay = new THREE.Raycaster();
+    cursorRay.ray.copy(raycaster.ray);
     let best: Candidate | null = null;
     for (const radius of [5, 10]) {
       for (let i = 0; i < 8; i++) {
         const a = (i * Math.PI) / 4;
         const nearHits = this.viewport.hitsOn(this.viewport.rayAt(clientX + radius * Math.cos(a), clientY + radius * Math.sin(a)), xray);
         if (!nearHits.length) continue;
-        const picked = this.pickFromHits(nearHits, raycaster, clientX, clientY);
+        const picked = this.pickFromHits(nearHits, cursorRay, clientX, clientY);
         if (picked?.snap && (!best || this.betterThan(picked, best))) best = picked;
       }
     }

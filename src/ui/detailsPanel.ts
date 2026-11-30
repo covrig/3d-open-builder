@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { ManifoldToplevel } from 'manifold-3d';
 import { meshDataToManifold, meshId, type MeshData } from '../geometry/meshData';
-import { runOp } from '../geometry/workerClient';
+import { CANCELLED, runOp } from '../geometry/workerClient';
 import type { SceneDocument, SceneObject } from '../scene/document';
 import { MM_PER_UNIT, settings, toUnit } from '../settings';
+import { isBusy, isLocked, onToolChange } from './toolLock';
 
 /** What the Details panel needs from the rest of the app. */
 export interface DetailsContext {
@@ -53,6 +54,13 @@ export function setupDetailsPanel(ctx: DetailsContext): DetailsPanel {
   const volumeCache = new WeakMap<MeshData, number | null>();
   /** Big meshes whose volume the worker is working out */
   const volumeAsked = new WeakSet<MeshData>();
+  /** A volume request was stopped (a tool closed and cancelled every job) while a tool was open or busy: ask again when that is over. */
+  let askAgain = false;
+  onToolChange(() => {
+    if (!askAgain || isLocked() || isBusy()) return;
+    askAgain = false;
+    updateDetails();
+  });
 
   function volumeOf(o: SceneObject): number | null | undefined {
     if (!volumeCache.has(o.data)) {
@@ -65,7 +73,13 @@ export function setupDetailsPanel(ctx: DetailsContext): DetailsPanel {
               volumeCache.set(data, v);
               updateDetails();
             },
-            () => volumeAsked.delete(data), // stopped: ask again next time
+            (e) => {
+              volumeAsked.delete(data); // stopped: ask again next time
+              // A stopped request (not a failed one) is asked for again, once, as soon as no tool is open: else "Working out…" stays.
+              if (!(e instanceof Error && e.message === CANCELLED)) return;
+              if (isLocked() || isBusy()) askAgain = true;
+              else updateDetails();
+            },
           );
         }
         return undefined;

@@ -467,15 +467,18 @@ export class MeasureTool {
   private draw(): void {
     const svg: string[] = [];
     const specs: LabelSpec[] = [];
-    const P = (v: THREE.Vector3) => this.viewport.project(v);
+    // A point behind the camera (zoomed in close to or inside a big model) has no place on screen: null, and what needs it is not drawn.
+    const P = (v: THREE.Vector3) => this.viewport.projectChecked(v);
     const num = (mm: number) => (Math.round(toUnit(mm) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const unit = settings.unit;
     const line = (a: THREE.Vector3, b: THREE.Vector3) => {
       const pa = P(a), pb = P(b);
+      if (!pa || !pb) return;
       svg.push(`<line x1="${pa.x}" y1="${pa.y}" x2="${pb.x}" y2="${pb.y}"/>`);
     };
     const dot = (v: THREE.Vector3, i: number) => {
       const p = P(v);
+      if (!p) return;
       svg.push(`<circle class="point" cx="${p.x}" cy="${p.y}" r="4.5" stroke="${POINT_COLORS[i % 3]}"/>`);
     };
     /** A label at a screen point; `dir` and `slide` say where it may move to if it would cover another label. */
@@ -488,17 +491,19 @@ export class MeasureTool {
         line(pts[0], pts[1]);
         const d = pts[1].clone().sub(pts[0]);
         const pa = P(pts[0]), pb = P(pts[1]);
-        const len = pa.distanceTo(pb);
-        label(
-          pa.clone().lerp(pb, 0.5),
-          // Slides along its own line, up to 40% of its length on screen.
-          len > 1 ? pb.clone().sub(pa).divideScalar(len) : new THREE.Vector2(1, 0),
-          len * 0.4,
-          `${num(d.length())} ${unit}`,
-          // Sizes along each axis: always positive, whichever point was picked first.
-          this.options.deltas ? `ΔX ${num(Math.abs(d.x))}   ΔY ${num(Math.abs(d.y))}   ΔZ ${num(Math.abs(d.z))}` : undefined,
-          index,
-        );
+        if (pa && pb) {
+          const len = pa.distanceTo(pb);
+          label(
+            pa.clone().lerp(pb, 0.5),
+            // Slides along its own line, up to 40% of its length on screen.
+            len > 1 ? pb.clone().sub(pa).divideScalar(len) : new THREE.Vector2(1, 0),
+            len * 0.4,
+            `${num(d.length())} ${unit}`,
+            // Sizes along each axis: always positive, whichever point was picked first.
+            this.options.deltas ? `ΔX ${num(Math.abs(d.x))}   ΔY ${num(Math.abs(d.y))}   ΔZ ${num(Math.abs(d.z))}` : undefined,
+            index,
+          );
+        }
       }
       if (kind === 'angle') {
         if (pts.length >= 2) line(pts[0], pts[1]);
@@ -514,19 +519,23 @@ export class MeasureTool {
             const arc: THREE.Vector2[] = [];
             for (let i = 0; i <= 24; i++) {
               const dir = u.clone().normalize().applyAxisAngle(axis, (angle * i) / 24);
-              arc.push(P(pts[1].clone().addScaledVector(dir, r)));
+              const p = P(pts[1].clone().addScaledVector(dir, r));
+              if (p) arc.push(p);
             }
-            svg.push(`<path d="M${arc.map((p) => `${p.x},${p.y}`).join('L')}"/>`);
+            if (arc.length > 1) svg.push(`<path d="M${arc.map((p) => `${p.x},${p.y}`).join('L')}"/>`);
             const bisector = u.clone().normalize().add(v.clone().normalize()).normalize();
             const at = P(pts[1].clone().addScaledVector(bisector, r * 1.6));
-            // Moves out along the line from the corner through its anchor.
-            const out = at.clone().sub(P(pts[1]));
-            label(
-              at,
-              out.length() > 1 ? out.normalize() : new THREE.Vector2(0, -1),
-              60,
-              `${(Math.round(THREE.MathUtils.radToDeg(angle) * 10) / 10).toLocaleString()}°`,
-            );
+            const corner = P(pts[1]);
+            if (at && corner) {
+              // Moves out along the line from the corner through its anchor.
+              const out = at.clone().sub(corner);
+              label(
+                at,
+                out.length() > 1 ? out.normalize() : new THREE.Vector2(0, -1),
+                60,
+                `${(Math.round(THREE.MathUtils.radToDeg(angle) * 10) / 10).toLocaleString()}°`,
+              );
+            }
           }
         }
       }
@@ -537,15 +546,17 @@ export class MeasureTool {
           const ring: THREE.Vector2[] = [];
           for (let i = 0; i <= 72; i++) {
             const dir = e1.clone().applyAxisAngle(c.normal, (Math.PI * 2 * i) / 72);
-            ring.push(P(c.center.clone().addScaledVector(dir, c.radius)));
+            const p = P(c.center.clone().addScaledVector(dir, c.radius));
+            if (p) ring.push(p);
           }
-          svg.push(`<path d="M${ring.map((p) => `${p.x},${p.y}`).join('L')}"/>`);
+          if (ring.length > 1) svg.push(`<path d="M${ring.map((p) => `${p.x},${p.y}`).join('L')}"/>`);
           line(pts[0], c.center);
           // The radius is exactly half the diameter shown (both rounded the same way would
           // disagree, e.g. Ø 10.01 with R 5.01): up to one more decimal.
           const d = Math.round(toUnit(c.radius * 2) * 100) / 100;
           const half = (d / 2).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 });
-          label(P(c.center), new THREE.Vector2(0, -1), 60, `Ø ${num(c.radius * 2)} ${unit}  ·  R ${half} ${unit}`, undefined, index);
+          const middle = P(c.center);
+          if (middle) label(middle, new THREE.Vector2(0, -1), 60, `Ø ${num(c.radius * 2)} ${unit}  ·  R ${half} ${unit}`, undefined, index);
         }
       }
       pts.forEach(dot);

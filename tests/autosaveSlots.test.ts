@@ -146,7 +146,7 @@ describe('slots in storage', () => {
   it('adopts the newest slot of a closed tab by moving it to this tab\'s key', async () => {
     const id = await claimTab();
     store.set('scene:old1', sampleSaved(Date.now() - 3 * DAY));
-    store.set('scene:old2', { ...sampleSaved(Date.now()), name: 'newest' });
+    store.set('scene:old2', { ...sampleSaved(Date.now() - 10 * 60_000), name: 'newest' }); // without Web Locks (happy-dom): older than 5 minutes, or it counts as open
     const got = await loadAutosave();
     expect(got?.name).toBe('newest');
     expect(store.has('scene:old2')).toBe(false);

@@ -159,8 +159,9 @@ describe('slot meta records', () => {
 
   it('moving another tab\'s slot moves its meta too', async () => {
     const id = await claimTab();
-    h.store.set('scene:other', sampleSaved());
-    h.store.set('meta:scene:other', { savedAt: Date.now() });
+    // Without Web Locks (happy-dom) the other tab's save must be older than 5 minutes, or it counts as open.
+    h.store.set('scene:other', sampleSaved(Date.now() - 10 * 60_000));
+    h.store.set('meta:scene:other', { savedAt: Date.now() - 10 * 60_000 });
     expect(await loadAutosave()).toBeDefined();
     expect(h.store.has('scene:other')).toBe(false);
     expect(h.store.has('meta:scene:other')).toBe(false);
@@ -184,7 +185,7 @@ describe('slot meta records', () => {
 
   it('a failed move of another tab\'s save still returns the scene', async () => {
     await claimTab();
-    h.store.set('scene:other', { ...sampleSaved(), name: 'theirs' });
+    h.store.set('scene:other', { ...sampleSaved(Date.now() - 10 * 60_000), name: 'theirs' }); // older than 5 minutes (see above)
     h.fail.put = true;
     const got = await loadAutosave();
     expect(got?.name).toBe('theirs');

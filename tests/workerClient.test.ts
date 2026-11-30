@@ -155,6 +155,123 @@ describe('worker client queue', () => {
   });
 });
 
+describe('worker client with an abandoned young job', () => {
+  it('stops the worker once the abandoned job is old enough and the queued job goes to a new one', async () => {
+    const c = new AbortController();
+    const a = run({ n: 1 }, { signal: c.signal });
+    const b = run({ n: 2 });
+    vi.advanceTimersByTime(100);
+    c.abort();
+    await expect(a).rejects.toThrow(CANCELLED);
+    expect(workers[0].terminated).toBe(false);
+    vi.advanceTimersByTime(500);
+    expect(workers[0].terminated).toBe(true);
+    expect(workers).toHaveLength(2);
+    expect(workers[1].posted.map((m) => m.args)).toEqual([{ n: 2 }]);
+    workers[1].reply({ id: workers[1].posted[0].id, result: 'B' });
+    await expect(b).resolves.toBe('B');
+  });
+
+  it('does not stop the worker when nothing waits behind the abandoned job', async () => {
+    const c = new AbortController();
+    const a = run({ n: 1 }, { signal: c.signal });
+    vi.advanceTimersByTime(100);
+    c.abort();
+    await expect(a).rejects.toThrow(CANCELLED);
+    vi.advanceTimersByTime(5000);
+    expect(workers[0].terminated).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops the worker for a job queued after the abandonment', async () => {
+    const c = new AbortController();
+    const a = run({ n: 1 }, { signal: c.signal });
+    vi.advanceTimersByTime(100);
+    c.abort();
+    await expect(a).rejects.toThrow(CANCELLED);
+    const b = run({ n: 2 });
+    vi.advanceTimersByTime(500);
+    expect(workers[0].terminated).toBe(true);
+    expect(workers[1].posted.map((m) => m.args)).toEqual([{ n: 2 }]);
+    workers[1].reply({ id: workers[1].posted[0].id, result: 'B' });
+    await expect(b).resolves.toBe('B');
+  });
+
+  it('keeps the worker when the abandoned job finishes in time, and leaves no timer behind', async () => {
+    const c = new AbortController();
+    const a = run({ n: 1 }, { signal: c.signal });
+    const b = run({ n: 2 });
+    vi.advanceTimersByTime(100);
+    c.abort();
+    await expect(a).rejects.toThrow(CANCELLED);
+    workers[0].reply({ id: workers[0].posted[0].id, result: 'late' });
+    expect(workers[0].posted.map((m) => m.args)).toEqual([{ n: 1 }, { n: 2 }]);
+    vi.advanceTimersByTime(5000);
+    expect(workers[0].terminated).toBe(false);
+    expect(workers).toHaveLength(1);
+    workers[0].reply({ id: workers[0].posted[1].id, result: 'B' });
+    await expect(b).resolves.toBe('B');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cancelAll leaves no timer behind', async () => {
+    const c = new AbortController();
+    const a = run({ n: 1 }, { signal: c.signal });
+    const b = run({ n: 2 });
+    vi.advanceTimersByTime(100);
+    c.abort();
+    await expect(a).rejects.toThrow(CANCELLED);
+    cancelAll();
+    await expect(b).rejects.toThrow(CANCELLED);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(workers).toHaveLength(1);
+  });
+});
+
+describe('worker client when posting fails', () => {
+  it('rejects a job whose postMessage throws and runs the next one', async () => {
+    const seen: boolean[] = [];
+    onBusyChange((b) => seen.push(b));
+    let first = true;
+    setWorkerFactory(() => {
+      const w = new FakeWorker();
+      workers.push(w);
+      const post = w.postMessage.bind(w);
+      w.postMessage = (m: unknown) => {
+        if (first) {
+          first = false;
+          throw new Error('DataCloneError');
+        }
+        post(m);
+      };
+      return w;
+    });
+    const a = run({ n: 1 });
+    const b = run({ n: 2 });
+    await expect(a).rejects.toThrow('DataCloneError');
+    expect(workers[0].posted.map((m) => m.args)).toEqual([{ n: 2 }]);
+    workers[0].reply({ id: workers[0].posted[0].id, result: 'B' });
+    await expect(b).resolves.toBe('B');
+    expect(seen[seen.length - 1]).toBe(false);
+  });
+
+  it('rejects a job when the worker cannot be made, and a later job tries again', async () => {
+    let fail = true;
+    setWorkerFactory(() => {
+      if (fail) throw new Error('no worker');
+      const w = new FakeWorker();
+      workers.push(w);
+      return w;
+    });
+    await expect(run({ n: 1 })).rejects.toThrow('no worker');
+    fail = false;
+    const b = run({ n: 2 });
+    expect(workers[0].posted.map((m) => m.args)).toEqual([{ n: 2 }]);
+    workers[0].reply({ id: workers[0].posted[0].id, result: 'B' });
+    await expect(b).resolves.toBe('B');
+  });
+});
+
 describe('isFatalEngineError', () => {
   it('recognises a dead engine, not an ordinary failure', () => {
     expect(isFatalEngineError(new WebAssembly.RuntimeError('x'))).toBe(true);

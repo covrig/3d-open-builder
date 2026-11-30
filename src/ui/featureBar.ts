@@ -390,7 +390,8 @@ export class FeatureBar {
     this.computing = false;
     this.viewport.invalidate();
     // Enter was pressed meanwhile: apply now (or show why there is nothing to apply).
-    if (this.applyAfter) {
+    // Not while a refresh is still pending: this run is out of date, the next one applies.
+    if (this.applyAfter && this.timer === undefined) {
       this.applyAfter = false;
       if (!this.applyButton.disabled) this.apply();
     }

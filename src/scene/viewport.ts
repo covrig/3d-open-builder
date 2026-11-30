@@ -66,6 +66,25 @@ const SKY_LIGHT = 1.15;
 const SUN_LIGHT = 2.1;
 const HOME_AREA = new THREE.Box3(new THREE.Vector3(-60, -60, 0), new THREE.Vector3(60, 60, 20));
 
+/**
+ * The WebGL canvas as a small JPEG picture (data URL): `maxWidth` px wide at most (never enlarged), its
+ * aspect kept, on a `background` colour so see-through pixels are not black. undefined for an empty canvas.
+ */
+export function scaledJpeg(source: HTMLCanvasElement, maxWidth: number, background: string): string | undefined {
+  if (source.width === 0 || source.height === 0) return undefined;
+  const width = Math.max(1, Math.min(Math.round(maxWidth), source.width));
+  const height = Math.max(1, Math.round((source.height * width) / source.width));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(source, 0, 0, width, height);
+  return canvas.toDataURL('image/jpeg', 0.7);
+}
+
 export interface Palette extends GroundColors {
   dark: boolean;
   background: number;
@@ -243,6 +262,32 @@ export class Viewport extends EventTarget {
 
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
+    this.watchPixelRatio();
+  }
+
+  /**
+   * Browser zoom or a move to another monitor changes devicePixelRatio without resizing the page: the
+   * view would stay blurry or oversized. A media query on the current ratio fires when it changes
+   * (and must be armed again for the new ratio each time).
+   */
+  private watchPixelRatio(): void {
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    const changed = () => {
+      query.removeEventListener('change', changed);
+      this.applyPixelRatio();
+      this.invalidate();
+      this.watchPixelRatio();
+    };
+    query.addEventListener('change', changed);
+  }
+
+  /** Give the renderer and the composer the current pixel ratio (the composer keeps its smoother-turning scale). */
+  private applyPixelRatio(): void {
+    const ratio = Math.min(window.devicePixelRatio, 2);
+    if (ratio === this.renderer.getPixelRatio()) return;
+    this.renderer.setPixelRatio(ratio);
+    this.composer.setPixelRatio(ratio * RENDER_SCALES[this.renderLevel]);
   }
 
   /**
@@ -424,10 +469,52 @@ export class Viewport extends EventTarget {
       // The selection outline costs several extra passes; skip them when nothing is selected.
       this.outline.enabled = this.outline.selectedObjects.length > 0;
       this.composer.render();
+      // The canvas holds the picture only right now (no preserveDrawingBuffer).
+      this.serveCapture();
       for (const cb of this.frameCallbacks) cb();
       this.stats.frames++;
       this.stats.lastMs = performance.now() - t0;
     });
+  }
+
+  private captureJob: { maxWidth: number; promise: Promise<string | undefined>; resolve: (picture: string | undefined) => void; timer: number } | null = null;
+
+  /**
+   * The view as a small JPEG data URL (at most `maxWidth` px wide), for the restore picture. A frame is
+   * drawn for it; undefined if none runs within about half a second (hidden page) or if anything fails.
+   * Calls made while one is waiting share its result.
+   */
+  capture(maxWidth: number): Promise<string | undefined> {
+    if (this.captureJob) return this.captureJob.promise;
+    let resolve!: (picture: string | undefined) => void;
+    const promise = new Promise<string | undefined>((r) => (resolve = r));
+    this.captureJob = { maxWidth, promise, resolve, timer: window.setTimeout(() => this.finishCapture(undefined), 500) };
+    try {
+      this.invalidate();
+    } catch {
+      this.finishCapture(undefined);
+    }
+    return promise;
+  }
+
+  private finishCapture(picture: string | undefined): void {
+    const job = this.captureJob;
+    if (!job) return;
+    this.captureJob = null;
+    clearTimeout(job.timer);
+    job.resolve(picture);
+  }
+
+  /** Right after the frame is drawn: answer the waiting capture() with what the canvas shows. */
+  private serveCapture(): void {
+    if (!this.captureJob) return;
+    let picture: string | undefined;
+    try {
+      picture = scaledJpeg(this.renderer.domElement, this.captureJob.maxWidth, `#${this.palette.background.toString(16).padStart(6, '0')}`);
+    } catch {
+      picture = undefined;
+    }
+    this.finishCapture(picture);
   }
 
   /**
@@ -532,6 +619,7 @@ export class Viewport extends EventTarget {
     const { clientWidth: w, clientHeight: h } = this.element;
     if (w === 0 || h === 0) return;
     this.shadowDirty = true;
+    this.applyPixelRatio();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
@@ -611,6 +699,15 @@ export class Viewport extends EventTarget {
   project(p: THREE.Vector3): THREE.Vector2 {
     const v = p.clone().project(this.camera);
     return new THREE.Vector2(((v.x + 1) / 2) * this.width, ((1 - v.y) / 2) * this.height);
+  }
+
+  /** Like project(), but null for a point behind the camera (project() would draw it mirrored). */
+  projectChecked(p: THREE.Vector3): THREE.Vector2 | null {
+    const e = this.camera.projectionMatrix.elements;
+    const v = p.clone().applyMatrix4(this.camera.matrixWorldInverse);
+    // The w of the clip position: positive in front of the camera.
+    if (e[3] * v.x + e[7] * v.y + e[11] * v.z + e[15] <= 0) return null;
+    return this.project(p);
   }
 
   /** Ray through a screen point (client coordinates). */
@@ -895,8 +992,10 @@ export class Viewport extends EventTarget {
     this.cameraRun++;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    // A tall (phone) view is narrower than it is high: the smaller of the vertical and horizontal half angles decides.
+    const half = Math.min(fov / 2, Math.atan(Math.tan(fov / 2) * this.camera.aspect));
     // Leave room around the object (and for the rulers and the transform bar).
-    const distance = Math.max(minDistance, (Math.max(sphere.radius, 10) / Math.sin(fov / 2)) * 1.9);
+    const distance = Math.max(minDistance, (Math.max(sphere.radius, 10) / Math.sin(half)) * 1.9);
     this.orbit.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(dir, distance);
     this.orbit.update();

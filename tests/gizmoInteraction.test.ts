@@ -37,6 +37,11 @@ function fakeViewport() {
       const v = p.clone().project(camera);
       return new THREE.Vector2(((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H);
     },
+    /** Like the real one: null for a point behind the camera. */
+    projectChecked(p: THREE.Vector3) {
+      const inCamera = p.clone().applyMatrix4(camera.matrixWorldInverse);
+      return inCamera.z < 0 ? vp.project(p) : null;
+    },
     /** Look at the origin from a position (z up). */
     look(x: number, y: number, z: number) {
       camera.position.set(x, y, z);

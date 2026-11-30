@@ -376,6 +376,7 @@ export class Gizmo {
     const camSide = (a: number) => (cam.getComponent(a) >= center.getComponent(a) ? 1 : -1);
     const ref = Math.max(size.x, size.y, size.z, 10) / 2;
     const project = (p: THREE.Vector3) => this.viewport.project(p);
+    const projectChecked = (p: THREE.Vector3) => this.viewport.projectChecked(p);
 
     const faceCenter = (a: number, sign: number) =>
       center.clone().setComponent(a, sign > 0 ? box.max.getComponent(a) : box.min.getComponent(a));
@@ -477,18 +478,29 @@ export class Gizmo {
       // Screen rectangle around the projected box.
       const corners: THREE.Vector2[] = [];
       for (let i = 0; i < 8; i++) {
-        corners.push(project(new THREE.Vector3(
+        // A corner behind the camera (the camera is close to or inside the box) would be drawn mirrored: left out.
+        const c = projectChecked(new THREE.Vector3(
           i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z,
-        )));
+        ));
+        if (c) corners.push(c);
+      }
+      // Nothing of the box in front of the camera: no frame to draw (while a drag is on, nothing appears or disappears).
+      const none = corners.length === 0;
+      if (!this.drag) {
+        this.frame!.style.display = none ? 'none' : '';
+        for (const h of this.handles) if (h.kind === 'corner') for (const e of [h.el, h.touch]) if (e) e.style.display = none ? 'none' : '';
       }
       const minX = Math.min(...corners.map((c) => c.x)), maxX = Math.max(...corners.map((c) => c.x));
       const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
-      Object.entries({ x: minX, y: minY, width: maxX - minX, height: maxY - minY })
-        .forEach(([k, v]) => this.frame!.setAttribute(k, v.toFixed(1)));
+      if (!none) {
+        Object.entries({ x: minX, y: minY, width: maxX - minX, height: maxY - minY })
+          .forEach(([k, v]) => this.frame!.setAttribute(k, v.toFixed(1)));
+      }
       const rectCorners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]];
       const outline = convexHull(corners);
       for (const h of this.handles) {
         if (h.kind === 'corner') {
+          if (none) continue;
           h.el.setAttribute('cx', rectCorners[h.axis][0].toFixed(1));
           h.el.setAttribute('cy', rectCorners[h.axis][1].toFixed(1));
           continue;

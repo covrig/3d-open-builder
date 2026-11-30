@@ -107,7 +107,7 @@ const DEFAULTS: Settings = {
     accent: 'teal',
     accentCustom: '#2fb3a1',
     hideClipboard: false,
-    clearPanel: false,
+    clearPanel: true,
     minWall: 0.8,
     panelOrder: PANELS.map(([id]) => id),
     hiddenPanels: [],

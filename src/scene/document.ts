@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { meshId, type MeshData } from '../geometry/meshData';
 import { CLIP_BUDGET_MS, subtractChords } from '../geometry/subtractSegments';
-import { runOp } from '../geometry/workerClient';
+import { CANCELLED, runOp } from '../geometry/workerClient';
 import type { ThreadInfo } from '../geometry/threads';
 import type { ColoredPlacedMesh } from '../io/threemf';
+import { isBusy, isLocked, onToolChange } from '../ui/toolLock';
 import { overhangLayer, overhangMaterial } from './overhang';
 
 /**
@@ -606,11 +607,35 @@ export class SceneDocument extends EventTarget {
         this.attachEdgeLines(obj, geometry);
         this.applyView(obj); // the faded state, if any
       },
-      () => {
+      (e) => {
         // Stopped or failed: forget the request so the next view change asks again.
         if (obj.mesh.userData.edgesPending === token) delete obj.mesh.userData.edgesPending;
+        // A stopped request (a tool closed and cancelled every job) is asked again, once, when no tool is open.
+        if (e instanceof Error && e.message === CANCELLED) this.retryEdgeLines(obj);
       },
     );
+  }
+
+  /** Objects whose edge lines were stopped while a tool was open or the app busy, and the hook that asks again afterwards. */
+  private edgeRetries = new Set<SceneObject>();
+  private edgeRetryHooked = false;
+
+  private retryEdgeLines(obj: SceneObject): void {
+    this.edgeRetries.add(obj);
+    if (!this.edgeRetryHooked) {
+      this.edgeRetryHooked = true;
+      onToolChange(() => this.askEdgeLinesAgain());
+    }
+    this.askEdgeLinesAgain();
+  }
+
+  private askEdgeLinesAgain(): void {
+    if (isLocked() || isBusy()) return;
+    const objs = [...this.edgeRetries];
+    this.edgeRetries.clear();
+    for (const o of objs) {
+      if (this.view.edges && this.objects.includes(o) && !o.mesh.userData.edges && o.data.indices.length / 3 > EDGE_WORKER_TRIANGLES) this.requestEdgeLines(o);
+    }
   }
 
   /**

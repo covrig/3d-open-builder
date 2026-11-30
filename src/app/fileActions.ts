@@ -18,7 +18,7 @@ export interface FileActionsContext {
   viewport: Viewport;
   toast: (message: string) => void;
   autosave: Autosave;
-  /** Stop Split and measuring: the drawing is about to be replaced. */
+  /** Close every open tool and view panel (what Esc closes, and measuring): the drawing is about to be replaced. */
   stopTools: () => void;
   /** Remove what features keep in the autosave (the reference picture). */
   resetExtras: () => void;
@@ -43,6 +43,19 @@ export interface FileActions {
 /** The objects an export writes: all of them, or only the shown ones. */
 export function exportTargets<T extends { hidden?: boolean }>(objects: readonly T[], includeHidden: boolean): T[] {
   return includeHidden ? [...objects] : objects.filter((o) => !o.hidden);
+}
+
+/** The box around several boxes. A loop, not Math.min(...all): that overflows the call stack for around 120,000 pieces. */
+export function combinedBounds(boxes: readonly ReturnType<typeof bounds>[]): ReturnType<typeof bounds> {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const b of boxes) {
+    for (let k = 0; k < 3; k++) {
+      if (b.min[k] < min[k]) min[k] = b.min[k];
+      if (b.max[k] > max[k]) max[k] = b.max[k];
+    }
+  }
+  return { min, max };
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -397,9 +410,7 @@ export function setupFileActions(ctx: FileActionsContext): FileActions {
       }
       // Keep the parts' layout relative to each other, but centre the whole
       // file on the plate and rest it on the plate surface.
-      const all = parts.map((p) => bounds(p.data));
-      const min = [0, 1, 2].map((k) => Math.min(...all.map((b) => b.min[k])));
-      const max = [0, 1, 2].map((k) => Math.max(...all.map((b) => b.max[k])));
+      const { min, max } = combinedBounds(parts.map((p) => bounds(p.data)));
       const shift = [-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -min[2]];
       doc.batch(() => {
         for (const part of parts) {

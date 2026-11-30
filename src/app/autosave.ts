@@ -23,10 +23,20 @@ export interface SavedScene {
   measurements: { kind: Measurement['kind']; points: { objectId?: number; local: number[] }[] }[];
   /** Extra data owned by other features (e.g. the reference picture). */
   extras?: Record<string, unknown>;
+  /** A small JPEG picture (data URL) of the drawing, shown in the Restore window. Old saves have none. */
+  thumb?: string;
 }
 
-export function toSaved(state: SceneState, name: string, extras: Record<string, unknown>): SavedScene {
-  return {
+const THUMB_PREFIX = 'data:image/jpeg;base64,';
+const THUMB_MAX_CHARS = 200_000;
+
+/** True for a picture worth keeping: a JPEG data URL that is not oversized. */
+export function isThumb(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith(THUMB_PREFIX) && value.length < THUMB_MAX_CHARS;
+}
+
+export function toSaved(state: SceneState, name: string, extras: Record<string, unknown>, thumb?: string): SavedScene {
+  const saved: SavedScene = {
     version: 1,
     savedAt: Date.now(),
     name,
@@ -37,6 +47,8 @@ export function toSaved(state: SceneState, name: string, extras: Record<string, 
     })),
     extras,
   };
+  if (thumb !== undefined) saved.thumb = thumb;
+  return saved;
 }
 
 /**
@@ -117,13 +129,16 @@ export function validateSaved(value: unknown): SavedScene {
       if (p.objectId !== undefined && typeof p.objectId !== 'number') throw bad();
     }
   }
-  return {
+  const saved: SavedScene = {
     ...(v as unknown as SavedScene),
     objects: objects as unknown as ObjectState[],
     name: typeof v.name === 'string' ? v.name : 'scene',
     savedAt: typeof v.savedAt === 'number' ? v.savedAt : 0,
     measurements: measurements as SavedScene['measurements'],
   };
+  // The picture is only a nicety: an unusable one is dropped (on this copy), never a reason to reject the drawing.
+  if (!isThumb(v.thumb)) delete saved.thumb;
+  return saved;
 }
 
 /**
@@ -157,16 +172,59 @@ function writeTabId(id: string): void {
 
 let claimed: Promise<string> | undefined;
 
+const PING_CHANNEL = '3d-open-builder.tab.ping';
+const PING_WAIT_MS = 150;
+/** Without Web Locks, a slot saved this recently by another tab counts as that tab still being open. */
+const RECENT_MS = 5 * 60_000;
+
+/**
+ * Without the Web Locks API: a duplicated tab copies sessionStorage, so ask the
+ * other tabs (BroadcastChannel) whether one already uses the stored id; if one
+ * answers, take a new id. Then keep answering pings for the id this tab ends up with.
+ */
+async function claimWithoutLocks(stored: string | undefined, fresh: string): Promise<string> {
+  if (typeof BroadcastChannel === 'undefined') return stored ?? fresh;
+  try {
+    const channel = new BroadcastChannel(PING_CHANNEL);
+    let id = stored ?? fresh;
+    if (stored) {
+      const taken = await new Promise<boolean>((resolve) => {
+        const onMessage = (e: MessageEvent) => {
+          if (e.data?.pong === stored) done(true);
+        };
+        const done = (value: boolean) => {
+          clearTimeout(timer);
+          channel.removeEventListener('message', onMessage);
+          resolve(value);
+        };
+        const timer = setTimeout(() => done(false), PING_WAIT_MS);
+        channel.addEventListener('message', onMessage);
+        channel.postMessage({ ping: stored });
+      });
+      if (taken) id = fresh;
+    }
+    channel.addEventListener('message', (e: MessageEvent) => {
+      if (e.data?.ping === id) channel.postMessage({ pong: id });
+    });
+    return id;
+  } catch {
+    return stored ?? fresh;
+  }
+}
+
 /**
  * This tab's id (kept in sessionStorage, so a reload keeps it). The tab holds a
  * Web Lock under that id for as long as it is open, so other tabs can tell its
  * slot is in use. A duplicated tab copies sessionStorage; if the id's lock is
- * already held, it takes a new id.
+ * already held, it takes a new id (without Web Locks, if another tab answers a ping for it).
  */
 export function claimTab(): Promise<string> {
   claimed ??= (async () => {
-    let id = readTabId() ?? newTabId();
-    if (navigator.locks) {
+    const stored = readTabId();
+    let id = stored ?? newTabId();
+    if (!navigator.locks) {
+      id = await claimWithoutLocks(stored, newTabId());
+    } else {
       for (let attempt = 0; attempt < 3; attempt++) {
         const got = await new Promise<boolean>((resolve) => {
           navigator.locks
@@ -262,7 +320,11 @@ export async function loadAutosave(): Promise<SavedScene | undefined> {
       const v = await idbGet<{ savedAt?: unknown }>('autosave', key);
       if (v && typeof v.savedAt === 'number') slots.push({ key, savedAt: v.savedAt });
     }
-    const { use, prune } = pickSlot(slots, own, await heldSlotKeys(), Date.now());
+    const now = Date.now();
+    const held = await heldSlotKeys();
+    // Without Web Locks nothing says a tab is open, so a slot another tab saved a moment ago counts as open.
+    if (!navigator.locks) held.push(...slots.filter((s) => s.key !== own && now - s.savedAt < RECENT_MS).map((s) => s.key));
+    const { use, prune } = pickSlot(slots, own, held, now);
     for (const key of prune) {
       await idbDelete('autosave', key);
       await deleteMeta(key);
@@ -319,6 +381,12 @@ async function store(saved: SavedScene): Promise<boolean> {
     const key = SLOT_PREFIX + (await claimTab());
     await idbPut('autosave', key, saved);
     await putMeta(key, saved.savedAt);
+    try {
+      // The fallback copy is now stale: a new tab must not be offered it.
+      localStorage.removeItem(LOCAL_KEY);
+    } catch {
+      // ignore
+    }
     return true;
   } catch {
     // IndexedDB unavailable: try localStorage (may be too small for big models).
@@ -342,6 +410,8 @@ export class Autosave {
   private failed = false;
   /** Other features add their own data to each save. */
   readonly extras = new Map<string, () => unknown>();
+  /** Gives the small picture of the drawing to keep with each save (undefined: none). */
+  thumb: () => string | undefined = () => undefined;
 
   constructor(
     private readonly doc: SceneDocument,
@@ -405,7 +475,14 @@ export class Autosave {
   private async write(): Promise<boolean> {
     const extras: Record<string, unknown> = {};
     for (const [k, fn] of this.extras) extras[k] = fn();
-    const saved = toSaved(this.doc.exportState(), this.name(), extras);
+    let thumb: string | undefined;
+    try {
+      const picture = this.thumb();
+      if (isThumb(picture)) thumb = picture;
+    } catch {
+      // No picture is no reason to lose the save.
+    }
+    const saved = toSaved(this.doc.exportState(), this.name(), extras, thumb);
     if (!hasSavedContent(saved)) {
       await clearAutosave();
       return true;

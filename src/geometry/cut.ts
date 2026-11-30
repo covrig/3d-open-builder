@@ -86,8 +86,9 @@ export function extrudeToPlane(
       : keep(solid.transform([1, 0, a, 0, 0, 1, b, 0, 0, 0, 1, 0, 0, 0, c, 1])).slice(0));
     if (section.isEmpty() || section.area() <= 1e-9) throw new Error('Move the plane so it cuts through the object');
     const offset = normal[0] * point[0] + normal[1] * point[1] + normal[2] * point[2];
-    const result = keep(extrudeDirect(wasm, solid, normal, offset, floor)
-      ?? extrudeByBoolean(solid, section, normal, offset, point, height, floor, level, a, b, keep));
+    // Each manifold goes into `owned` once: extrudeByBoolean keeps what it returns itself.
+    const direct = extrudeDirect(wasm, solid, normal, offset, floor);
+    const result = direct ? keep(direct) : extrudeByBoolean(solid, section, normal, offset, point, height, floor, level, a, b, keep);
     const status = result.status();
     if (status !== 'NoError') throw new Error(`Extrude failed (${status})`);
     // Loose parts (a cut through a ring, say) come back one piece each, largest first.
@@ -97,6 +98,17 @@ export function extrudeToPlane(
   } finally {
     for (const m of owned) m.delete();
   }
+}
+
+/** Vertex indices below this make `u * 2^32 + v` an exact whole number (under 2^53). */
+const EXACT_EDGE_KEY_VERTICES = 2 ** 21;
+
+/**
+ * A key for the directed edge u -> v of a mesh with `vertexCount` vertices. A
+ * number (fast) while that is exact, a string for meshes too big for it.
+ */
+export function edgeKeyFor(vertexCount: number): (u: number, v: number) => number | string {
+  return vertexCount <= EXACT_EDGE_KEY_VERTICES ? (u, v) => u * 4294967296 + v : (u, v) => `${u}:${v}`;
 }
 
 /**
@@ -131,8 +143,8 @@ function extrudeDirect(wasm: ManifoldToplevel, solid: Manifold, normal: Vec3, of
     // A cap corner at or below the plate cannot be copied down to it: the boolean method handles that.
     for (const t of cap) for (let k = 0; k < 3; k++) if (!(p[ix[t + k] * 3 + 2] > floor + 1e-9)) return null;
     // The cap's outline: edges whose reverse edge is in no other cap triangle.
-    const edgeKey = (u: number, v: number) => u * 4294967296 + v;
-    const directed = new Set<number>();
+    const edgeKey = edgeKeyFor(p.length / 3);
+    const directed = new Set<number | string>();
     for (const t of cap) for (let k = 0; k < 3; k++) directed.add(edgeKey(ix[t + k], ix[t + ((k + 1) % 3)]));
     const outline: [number, number][] = [];
     for (const t of cap) {
@@ -209,5 +221,5 @@ function extrudeByBoolean(
     column = keep(tall.trimByPlane([-normal[0], -normal[1], -normal[2]], -(offset + 0.001)));
     if (column.isEmpty()) throw new Error('Move the plane so it cuts through the object');
   }
-  return top.isEmpty() ? column : top.add(column);
+  return top.isEmpty() ? column : keep(top.add(column));
 }

@@ -108,6 +108,8 @@ export class TurnTools {
           askNext();
           bar.refresh(0);
         },
+        // Esc stops the picking; say how to go on instead of still asking for a point.
+        onCancel: () => showHint('feature', 'Picking stopped. Click Pick again to choose the points.'),
       });
     };
     const restart = () => {

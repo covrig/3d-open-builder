@@ -562,7 +562,8 @@ async function runChecks(b) {
     await addCube(0, 0, 20);
     await page.evaluate(() => window.app.doc.setSelection([]));
     const r = await page.$eval('#viewport', (e) => e.getBoundingClientRect().toJSON());
-    const x = r.left + r.width * 0.8, y = r.top + r.height * 0.75;
+    // Left of the middle: the (transparent) side panel floats over the right part of the view.
+    const x = r.left + r.width * 0.3, y = r.top + r.height * 0.75;
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + 40, y + 5, { steps: 4 });
@@ -1734,6 +1735,37 @@ async function runChecks(b) {
     });
     if (!near(width, 12.5, 0.01)) throw new Error(`the cube is ${width.toFixed(2)} mm wide`);
     return `typed 12,5: the cube is ${width.toFixed(2)} mm wide`;
+  });
+
+  await check('Viewport capture returns a JPEG picture', async () => {
+    await fresh();
+    await addCube(0, 0, 20);
+    await page.evaluate(() => window.app.viewport.fit(window.app.doc.worldBox(window.app.doc.objects)));
+    const r = await page.evaluate(async () => {
+      const url = await window.app.viewport.capture(320);
+      if (typeof url !== 'string') return { url };
+      const img = new Image();
+      await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let min = 765, max = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const sum = px[i] + px[i + 1] + px[i + 2];
+        if (sum < min) min = sum;
+        if (sum > max) max = sum;
+      }
+      return { url: url.slice(0, 23), length: url.length, width: img.width, spread: max - min };
+    });
+    if (r.url === undefined) throw new Error('capture gave undefined');
+    if (r.url !== 'data:image/jpeg;base64,') throw new Error(`not a JPEG data URL: ${String(r.url)}`);
+    if (r.length >= 200000) throw new Error(`the picture is ${r.length} characters`);
+    if (r.width > 320) throw new Error(`the picture is ${r.width} px wide`);
+    if (r.spread < 30) throw new Error(`the picture is one flat colour (spread ${r.spread})`);
+    return `${r.width} px wide, ${r.length} characters, colour spread ${r.spread}`;
   });
 
   await browser.close();

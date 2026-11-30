@@ -21,14 +21,15 @@ export interface ImportedPart {
 /**
  * Turn a Three.js geometry into indexed MeshData in world space. STL and
  * most loaders give one separate vertex per triangle corner; Manifold needs
- * shared vertices to see a closed solid, so positions are merged.
+ * shared vertices to see a closed solid, so positions are merged (corners closer than
+ * `weld`, in the geometry's own units, count as one).
  */
-export function geometryToMeshData(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4): MeshData {
+export function geometryToMeshData(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, weld = 1e-4): MeshData {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', geometry.getAttribute('position').clone());
   if (geometry.index) g.setIndex(geometry.index.clone());
   g.applyMatrix4(matrix);
-  const welded = mergeVertices(g, 1e-4);
+  const welded = mergeVertices(g, weld);
   g.dispose();
 
   const positions = new Float32Array(welded.getAttribute('position').array);
@@ -52,7 +53,7 @@ function colorOf(material: THREE.Material | THREE.Material[]): string | undefine
 }
 
 /** Colours are only read from 3MF; the OBJ reader gives every part its default white. */
-export function partsFromGroup(root: THREE.Object3D, fallbackName: string, readColors = true): ImportedPart[] {
+export function partsFromGroup(root: THREE.Object3D, fallbackName: string, readColors = true, weld = 1e-4): ImportedPart[] {
   root.updateMatrixWorld(true);
   const parts: ImportedPart[] = [];
   root.traverse((node) => {
@@ -60,7 +61,7 @@ export function partsFromGroup(root: THREE.Object3D, fallbackName: string, readC
     if (!mesh.isMesh || !mesh.geometry.getAttribute('position')) return;
     parts.push({
       name: mesh.name || node.parent?.name || fallbackName,
-      data: geometryToMeshData(mesh.geometry, mesh.matrixWorld),
+      data: geometryToMeshData(mesh.geometry, mesh.matrixWorld, weld),
       color: readColors ? colorOf(mesh.material) : undefined,
     });
   });
