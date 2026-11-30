@@ -20,6 +20,18 @@ function fmt(v: number): string {
   return String(Math.round(v * 100) / 100);
 }
 
+// A number per MeshData, so a baseline can tell "same shape" without keeping the (possibly large) mesh alive.
+const dataTokens = new WeakMap<MeshData, number>();
+let nextToken = 1;
+function dataToken(data: MeshData): number {
+  let t = dataTokens.get(data);
+  if (t === undefined) dataTokens.set(data, (t = nextToken++));
+  return t;
+}
+
+/** An object's turn at the start of the baseline, and the shape it had then. */
+type BaseEntry = { q: THREE.Quaternion; token: number };
+
 /**
  * Floating bar at the bottom of the view:
  * Move / Rotate / Size buttons, three values, the unit, and a lock or
@@ -37,13 +49,18 @@ export class TransformBar {
    * Each selected object's turn when the selection was made. Several objects have no angle of their own, so
    * their Roll/Pitch/Yaw is the turn since then (see groupTurn). Taken again whenever the selection changes.
    */
-  private baseline = new Map<SceneObject, THREE.Quaternion>();
+  private baseline = new Map<number, BaseEntry>(); // by object id: undo/redo rebuild objects with the same id
   /**
    * The same snapshot for a whole group, kept while the app stays open so a group remembers its turn after it
-   * is deselected (by group id, then object id; the shape is kept to tell a different object with the same id).
+   * is deselected (by group id, then object id; a shape token tells a different shape with the same id).
    * Lost on reload. Not used for a selection that is not one whole group: it has nothing to attach a turn to.
    */
-  private groupBases = new Map<number, Map<number, { q: THREE.Quaternion; data: MeshData }>>();
+  private groupBases = new Map<number, Map<number, BaseEntry>>();
+  /**
+   * The Roll/Pitch/Yaw last typed for the current baseline. An angle set cannot be read back from the turn
+   * (at Pitch 90 Roll and Yaw are the same axis, past 90 the set flips), so the typed one is shown and edited.
+   */
+  private typed?: THREE.Euler;
 
   constructor(
     private readonly el: HTMLElement,
@@ -142,24 +159,57 @@ export class TransformBar {
    */
   private takeBaseline(): void {
     const sel = this.doc.selection;
-    const now = () => new Map(sel.map((o) => [o, o.mesh.quaternion.clone()]));
-    const gid = sel[0]?.groupId;
-    const wholeGroup = sel.length > 1 && gid !== undefined
-      && sel.every((o) => o.groupId === gid) && this.doc.withGroups(sel).length === sel.length;
-    if (!wholeGroup || gid === undefined) {
-      this.baseline = now();
-      return;
-    }
-    const saved = this.groupBases.get(gid);
-    if (saved && saved.size === sel.length && sel.every((o) => saved.get(o.id)?.data === o.data)) {
-      const turns = sel.map((o) => o.mesh.quaternion.clone().multiply(saved.get(o.id)!.q.clone().invert()));
-      if (turns.every((t) => t.angleTo(turns[0]) < 1e-5)) {
-        this.baseline = new Map(sel.map((o) => [o, saved.get(o.id)!.q]));
+    const gid = this.wholeGroupId(sel);
+    if (gid !== undefined) {
+      const saved = this.groupBases.get(gid);
+      if (saved && this.sameTurn(sel, saved)) {
+        this.baseline = new Map(sel.map((o) => [o.id, saved.get(o.id)!]));
         return;
       }
+    } else if (sel.length > 1 && this.sameTurn(sel, this.baseline)) {
+      // The same objects again, as after undo/redo (rebuilt with the same ids): the turn since the start goes on.
+      return;
     }
-    this.baseline = now();
-    this.groupBases.set(gid, new Map(sel.map((o) => [o.id, { q: o.mesh.quaternion.clone(), data: o.data }])));
+    this.snapshot(sel, gid);
+  }
+
+  /** The group id when the selection is exactly one whole group. */
+  private wholeGroupId(sel: SceneObject[]): number | undefined {
+    const gid = sel[0]?.groupId;
+    const whole = sel.length > 1 && gid !== undefined
+      && sel.every((o) => o.groupId === gid) && this.doc.withGroups(sel).length === sel.length;
+    return whole ? gid : undefined;
+  }
+
+  /** True when `saved` is for exactly these objects, with the same shapes, all turned by the same amount since. */
+  private sameTurn(sel: SceneObject[], saved: Map<number, BaseEntry>): boolean {
+    if (saved.size !== sel.length) return false;
+    const turns: THREE.Quaternion[] = [];
+    for (const o of sel) {
+      const e = saved.get(o.id);
+      if (!e || e.token !== dataToken(o.data)) return false;
+      turns.push(o.mesh.quaternion.clone().multiply(e.q.clone().invert()));
+    }
+    return turns.every((t) => t.angleTo(turns[0]) < 1e-5);
+  }
+
+  /** Start the turn at the current orientations (and remember it for a whole group). */
+  private snapshot(sel: SceneObject[], gid: number | undefined): void {
+    const entries = () => new Map(sel.map((o): [number, BaseEntry] => [o.id, { q: o.mesh.quaternion.clone(), token: dataToken(o.data) }]));
+    this.baseline = entries();
+    this.typed = undefined;
+    if (gid !== undefined) this.groupBases.set(gid, entries());
+  }
+
+  /**
+   * Size edits with the lock open and Mirror change an object's shape and reset its turn without a selection
+   * event, which would leave the baseline minus the old turn: start again when a member's shape is not the one
+   * the baseline saw.
+   */
+  private ensureBaseline(): void {
+    const sel = this.targets;
+    if (sel.every((o) => this.baseline.get(o.id)?.token === dataToken(o.data))) return;
+    this.snapshot(sel, this.wholeGroupId(sel));
   }
 
   /**
@@ -169,8 +219,14 @@ export class TransformBar {
    */
   private groupTurn(): THREE.Quaternion {
     const first = this.targets[0];
-    const start = this.baseline.get(first) ?? new THREE.Quaternion();
+    const start = this.baseline.get(first.id)?.q ?? new THREE.Quaternion();
     return first.mesh.quaternion.clone().multiply(start.clone().invert());
+  }
+
+  /** Roll/Pitch/Yaw of a turn: the typed set while it still gives this turn, else read from the turn. */
+  private groupEuler(turn: THREE.Quaternion): THREE.Euler {
+    if (this.typed && new THREE.Quaternion().setFromEuler(this.typed).angleTo(turn) < 1e-5) return this.typed;
+    return new THREE.Euler().setFromQuaternion(turn, 'XYZ');
   }
 
   /** Show the current values; `force` also rewrites the field being edited (an entry that was refused). */
@@ -192,7 +248,8 @@ export class TransformBar {
         break;
       }
       case 'rotate': {
-        const e = objs.length === 1 ? objs[0].mesh.rotation : new THREE.Euler().setFromQuaternion(this.groupTurn(), 'XYZ');
+        if (objs.length > 1) this.ensureBaseline();
+        const e = objs.length === 1 ? objs[0].mesh.rotation : this.groupEuler(this.groupTurn());
         values = AXES.map((a) => THREE.MathUtils.radToDeg(e[a]));
         break;
       }
@@ -212,14 +269,17 @@ export class TransformBar {
     if (objs.length === 0 || !Number.isFinite(value)) return this.refresh(true);
     const axis = AXES[axisIndex];
     if (this.mode === 'scale' && value <= 0) return this.refresh(true);
+    if (this.mode === 'rotate' && objs.length > 1) this.ensureBaseline();
     // Several objects: turn them together about their centre, to the typed Roll/Pitch/Yaw since the selection.
     // Typing what is already shown changes nothing (and must not leave an empty undo step).
     let group: { delta: THREE.Quaternion; centre: THREE.Vector3 } | undefined;
     if (this.mode === 'rotate' && objs.length > 1) {
       const turn = this.groupTurn();
-      const wanted = new THREE.Euler().setFromQuaternion(turn, 'XYZ');
+      const wanted = this.groupEuler(turn).clone();
       wanted[axis] = THREE.MathUtils.degToRad(value);
-      const delta = new THREE.Quaternion().setFromEuler(wanted).multiply(turn.invert());
+      // Stored before the edit: the 'transform' it emits redraws the fields from it.
+      this.typed = wanted;
+      const delta = new THREE.Quaternion().setFromEuler(wanted).multiply(turn.clone().invert());
       if (Math.abs(delta.w) > 1 - 1e-9) return this.refresh(true);
       group = { delta, centre: this.doc.worldBox(objs).getCenter(new THREE.Vector3()) };
     }

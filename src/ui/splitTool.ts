@@ -359,7 +359,6 @@ export class SplitTool {
     const kept: SceneObject[] = [];
     let extra = 0;
     // Side lists per original group (or per object without a group).
-    const groupKey = (o: SceneObject) => (o.groupId !== undefined ? `g${o.groupId}` : `o${o.id}`);
     const bySide = { positive: new Map<string, SceneObject[]>(), negative: new Map<string, SceneObject[]>() };
     const add = (side: 'positive' | 'negative', from: SceneObject, o: SceneObject) => {
       const list = bySide[side].get(groupKey(from)) ?? [];
@@ -394,15 +393,36 @@ export class SplitTool {
       if (!whole || !onKeptSide) removed.push(obj);
     });
     this.doc.remove(removed);
-    for (const side of ['positive', 'negative'] as const) {
-      for (const [groupOf, list] of bySide[side]) {
-        // Only the pieces of a group form a group again; loose pieces of one object stay apart.
-        if (list.length > 1 && groupOf.startsWith('g')) this.doc.group(list);
-        // A whole object alone on its side keeps the old group id: that is no group, or one straddling the plane.
-        else if (list[0].groupId !== undefined) this.doc.ungroup(list);
-      }
-    }
+    regroupSides(this.doc, bySide, objs);
     this.doc.setSelection(kept.filter((o) => this.doc.objects.includes(o)));
     return extra;
+  }
+}
+
+/** The key of a group (or of an object without one) in the per-side lists of a split. */
+function groupKey(o: SceneObject): string {
+  return o.groupId !== undefined ? `g${o.groupId}` : `o${o.id}`;
+}
+
+/**
+ * After a split: the pieces and whole objects of a group on each side form a group again.
+ * `targets` are the objects that were split; a group's other members (hidden, or not selected) are not in it.
+ */
+export function regroupSides(
+  doc: SceneDocument,
+  bySide: Record<'positive' | 'negative', Map<string, SceneObject[]>>,
+  targets: SceneObject[],
+): void {
+  const inGroup = new Map<number, number>();
+  for (const o of targets) if (o.groupId !== undefined) inGroup.set(o.groupId, (inGroup.get(o.groupId) ?? 0) + 1);
+  for (const side of ['positive', 'negative'] as const) {
+    for (const [groupOf, list] of bySide[side]) {
+      // Only the pieces of a group form a group again; loose pieces of one object stay apart.
+      if (list.length > 1 && groupOf.startsWith('g')) doc.group(list);
+      // A whole object alone on its side keeps the old group id: that is no group, or one straddling the plane.
+      // It leaves the group only when that group really fell apart; if the group's other parts were not split
+      // (hidden, or not selected), nothing happened to this one.
+      else if (list[0].groupId !== undefined && (inGroup.get(list[0].groupId) ?? 0) > 1) doc.ungroup(list);
+    }
   }
 }

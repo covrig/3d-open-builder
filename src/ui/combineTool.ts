@@ -211,9 +211,9 @@ export class CombineTool {
   }
 }
 
-/** What clicking an object puts in a role: its group's visible parts, and always the object itself. A hidden part is outside the drawing, so it is neither cut nor removed. */
+/** What clicking an object puts in a role: its group's visible parts (a hidden object, just itself). A hidden part is outside the drawing, so it is neither cut nor removed. */
 export function visibleGroup(doc: SceneDocument, obj: SceneObject): SceneObject[] {
-  return doc.withGroups([obj]).filter((m) => !m.hidden || m === obj);
+  return doc.partsWith(obj);
 }
 
 /**

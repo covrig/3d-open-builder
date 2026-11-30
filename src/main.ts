@@ -4,7 +4,7 @@ import type { BooleanOp } from './geometry/booleans';
 import { loadManifold } from './geometry/loadManifold';
 import { cancelAll, onBusyChange, runOp } from './geometry/workerClient';
 import { Autosave, clearAutosave, loadAutosave, restoreChoice } from './app/autosave';
-import { setupEditActions, PASTE_OFFSET } from './app/clipboard';
+import { setupEditActions, duplicateRow, removeRow } from './app/clipboard';
 import { setupFileActions } from './app/fileActions';
 import { setupKeyboard } from './app/keyboard';
 import { friendlyError } from './app/messages';
@@ -219,9 +219,9 @@ const colors = new ColorPopover(doc, (picking) => {
 });
 setupItemsPanel($('#sidebar'), doc, colors, {
   toggleHidden: (obj) => doc.transact(() => doc.setHidden([obj], !obj.hidden)),
-  // Duplicate and Delete act on the whole group (copies form a new group); the eye and colour box are per part.
-  duplicate: (obj) => doc.transact(() => pasteStates(doc.withGroups([obj]).map((o) => doc.capture(o)), PASTE_OFFSET)),
-  remove: (obj) => doc.transact(() => doc.remove(doc.withGroups([obj]))),
+  // Duplicate and Delete act on the visible parts of the row's group (copies form a new group); the eye and colour box are per part.
+  duplicate: (obj) => duplicateRow(doc, obj, pasteStates),
+  remove: (obj) => removeRow(doc, obj),
 });
 
 /** Run an action that needs a selection, with one undo step. */

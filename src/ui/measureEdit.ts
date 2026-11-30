@@ -96,6 +96,8 @@ export function planMeasureEdit(
   if (current < 1e-6) return refuse('Nothing to resize: the size is 0');
   const objs = m.points.map((p) => doc.objects.find((o) => o.id === p.objectId));
   if (objs.some((o) => !o)) return refuse('The points are not on objects, so there is nothing to change');
+  // A hidden object is outside the drawing; scaling or moving only its visible partner would miss the typed value.
+  if (objs.some((o) => o!.hidden)) return refuse('A measured object is hidden: show it first');
   const first = objs[0]!;
   const sameUnit = objs.every((o) => o === first || (first.groupId !== undefined && o!.groupId === first.groupId));
 

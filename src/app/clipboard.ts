@@ -6,6 +6,16 @@ import type { SplitTool } from '../ui/splitTool';
 /** How far (mm) a pasted copy is moved, so it doesn't hide the original. */
 export const PASTE_OFFSET = 10;
 
+/** The Delete button of an Objects-list row: removes the visible parts of the row's group (a hidden row, just itself). */
+export function removeRow(doc: SceneDocument, obj: SceneObject): void {
+  doc.transact(() => doc.remove(doc.partsWith(obj)));
+}
+
+/** The Duplicate button of an Objects-list row: copies the visible parts of the row's group (a hidden row, just itself). */
+export function duplicateRow(doc: SceneDocument, obj: SceneObject, pasteStates: EditActions['pasteStates']): void {
+  doc.transact(() => pasteStates(doc.partsWith(obj).map((o) => doc.capture(o)), PASTE_OFFSET));
+}
+
 /** What the edit actions need from the rest of the app. */
 export interface EditActionsContext {
   doc: SceneDocument;

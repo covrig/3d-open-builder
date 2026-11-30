@@ -241,6 +241,14 @@ export class SceneDocument extends EventTarget {
     return this.objects.filter((o) => objs.includes(o) || (o.groupId !== undefined && groups.has(o.groupId)));
   }
 
+  /**
+   * What an action aimed at one object works on: the visible parts of its group, or just itself when
+   * it is hidden (a hidden part is outside the drawing, so it is only ever acted on by its own row).
+   */
+  partsWith(obj: SceneObject): SceneObject[] {
+    return obj.hidden ? [obj] : this.withGroups([obj]).filter((m) => !m.hidden);
+  }
+
   /** A new name like "Object 3", numbered per base name. */
   uniqueName(base: string): string {
     const n = (this.nameCounters.get(base) ?? 0) + 1;

@@ -75,12 +75,13 @@ button is outside the drawing: it is not selected, so the handles, Delete, Merge
 and the other tools leave it as it is, and it keeps its group and its place until
 it is shown again. Selecting the visible rest of a group works on those parts
 only, and tools for one object work on one visible part of a group whose other
-parts are hidden.
+parts are hidden. Typing a measured distance is refused while a measured object
+is hidden: show it first.
 
 | Operation | On a group | Behaviour |
 |---|---|---|
 | Move, rotate, size (handles, transform bar) | Yes | The group as a whole |
-| Copy, cut, paste, duplicate, delete | Yes | All parts; copies form a new group. The Duplicate and Delete buttons in the Objects list act on the whole group too (the eye and the colour box act on one part) |
+| Copy, cut, paste, duplicate, delete | Yes | All parts; copies form a new group. The Duplicate and Delete buttons in the Objects list act on the visible parts of the row's group (a hidden part is left alone; a hidden row acts on its own object only). The eye and the colour box act on one part |
 | Mirror | Yes | Through the middle of the group: the parts swap sides as well as flip. Objects picked one by one (not a group) each flip in place |
 | On plate | Yes | The group's lowest point rests on the plate; parts keep their heights relative to each other |
 | Lay flat | Yes | The group turns as a whole onto the largest flat side of all its parts together |

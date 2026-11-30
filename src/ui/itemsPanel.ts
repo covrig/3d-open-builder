@@ -214,8 +214,8 @@ export function setupItemsPanel(el: HTMLElement, doc: SceneDocument, colors: Col
           : rowButton('eye', 'Hide', `Hide ${obj.name} from the view. It stays in the drawing; Export leaves hidden objects out unless you tick the box there.`, () => actions.toggleHidden(obj));
         eye.classList.add('visibility');
         li.append(
-          rowButton('copy-plus', 'Duplicate', `Make a copy of ${obj.name}.`, () => actions.duplicate(obj)),
-          rowButton('trash-2', 'Delete', `Remove ${obj.name}.`, () => actions.remove(obj)),
+          rowButton('copy-plus', 'Duplicate', obj.groupId !== undefined && !obj.hidden ? `Make a copy of ${obj.name} and the rest of its group (hidden parts stay out).` : `Make a copy of ${obj.name}.`, () => actions.duplicate(obj)),
+          rowButton('trash-2', 'Delete', obj.groupId !== undefined && !obj.hidden ? `Remove ${obj.name} and the rest of its group (hidden parts stay).` : `Remove ${obj.name}.`, () => actions.remove(obj)),
           eye,
         );
         li.addEventListener('click', (e) => doc.select(obj, e.ctrlKey || e.shiftKey || e.metaKey || multiSelect.on));

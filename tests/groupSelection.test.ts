@@ -2,12 +2,14 @@
 import Module, { type ManifoldToplevel } from 'manifold-3d';
 import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { duplicateRow, removeRow } from '../src/app/clipboard';
 import type { Piece } from '../src/geometry/cut';
 import { createPrimitive } from '../src/geometry/primitives';
-import { SceneDocument, type MeasurePoint, type Measurement } from '../src/scene/document';
+import { SceneDocument, type MeasurePoint, type Measurement, type SceneObject } from '../src/scene/document';
 import type { Gizmo } from '../src/scene/gizmo';
 import { replaceTargets, visibleGroup } from '../src/ui/combineTool';
 import { planMeasureEdit } from '../src/ui/measureEdit';
+import { regroupSides } from '../src/ui/splitTool';
 import { TransformBar } from '../src/ui/transformBar';
 
 let wasm: ManifoldToplevel;
@@ -103,12 +105,107 @@ describe('a hidden part of a group stays out of the selection', () => {
 });
 
 describe('Intersect puts the visible parts of a group in a role', () => {
-  it('leaves a hidden part out, and always keeps the clicked object', () => {
+  it('leaves a hidden part out; a hidden object alone is just itself', () => {
     const { doc, a, b } = scene();
     expect(visibleGroup(doc, a)).toEqual([a, b]);
+    expect(visibleGroup(doc, b)).toEqual([a, b]);
     doc.setHidden([b], true);
     expect(visibleGroup(doc, a)).toEqual([a]);
-    expect(visibleGroup(doc, b)).toEqual([a, b]); // clicking a hidden object itself is not filtered away
+    expect(visibleGroup(doc, b)).toEqual([b]);
+  });
+});
+
+// The Duplicate and Delete buttons of an Objects-list row.
+describe('row buttons act on the visible parts of the row\'s group', () => {
+  const paste = (doc: SceneDocument) => (states: Parameters<SceneDocument['addCopies']>[0], offset: number) => {
+    const copies = doc.addCopies(states);
+    for (const c of copies) c.mesh.position.x += offset;
+    doc.setSelection(copies);
+  };
+
+  it('Delete on a visible part leaves the hidden part', () => {
+    const { doc, a, b } = scene();
+    doc.setHidden([b], true);
+    removeRow(doc, a);
+    expect(doc.objects).not.toContain(a);
+    expect(doc.objects).toContain(b);
+  });
+
+  it('Delete on the hidden part removes only that part', () => {
+    const { doc, a, b } = scene();
+    doc.setHidden([b], true);
+    removeRow(doc, b);
+    expect(doc.objects).toContain(a);
+    expect(doc.objects).not.toContain(b);
+  });
+
+  it('Duplicate on a visible part adds one copy, no hidden copy', () => {
+    const { doc, a, b } = scene();
+    doc.setHidden([b], true);
+    const before = doc.objects.length;
+    duplicateRow(doc, a, paste(doc));
+    expect(doc.objects).toHaveLength(before + 1);
+    expect(doc.objects.filter((o) => o.hidden)).toEqual([b]);
+  });
+
+  it('with nothing hidden both buttons act on the whole group', () => {
+    const { doc, a, b } = scene();
+    const before = doc.objects.length;
+    duplicateRow(doc, a, paste(doc));
+    expect(doc.objects).toHaveLength(before + 2);
+    const copies = doc.objects.slice(before);
+    expect(copies[0].groupId).toBeDefined();
+    expect(copies[0].groupId).toBe(copies[1].groupId);
+    expect(copies[0].groupId).not.toBe(a.groupId);
+    removeRow(doc, a);
+    expect(doc.objects).not.toContain(a);
+    expect(doc.objects).not.toContain(b);
+  });
+});
+
+describe('Split regroups each side', () => {
+  const sides = () => ({ positive: new Map<string, SceneObject[]>(), negative: new Map<string, SceneObject[]>() });
+
+  it('an untouched part stays grouped with its hidden partner', () => {
+    const { doc, a, b: h, l: x } = scene();
+    doc.setHidden([h], true);
+    const id = a.groupId;
+    const bySide = sides();
+    bySide.positive.set(`g${id}`, [a]); // A lies wholly on one side
+    bySide.positive.set(`o${x.id}`, [x]);
+    bySide.negative.set(`o${x.id}`, [x]);
+    regroupSides(doc, bySide, [a, x]);
+    expect(a.groupId).toBe(id);
+    expect(h.groupId).toBe(id);
+  });
+
+  it('a group that falls apart across the plane ends with no one-member groups', () => {
+    const { doc, a, b } = scene();
+    const key = `g${a.groupId}`;
+    const bySide = sides();
+    bySide.positive.set(key, [a]);
+    bySide.negative.set(key, [b]);
+    regroupSides(doc, bySide, [a, b]);
+    expect(a.groupId).toBeUndefined();
+    expect(b.groupId).toBeUndefined();
+  });
+
+  it('keeping one side leaves the remaining part ungrouped', () => {
+    const { doc, a, b } = scene();
+    doc.remove([b]);
+    const bySide = sides();
+    bySide.positive.set(`g${a.groupId}`, [a]);
+    regroupSides(doc, bySide, [a, b]);
+    expect(a.groupId).toBeUndefined();
+  });
+
+  it('parts on the same side form a group together', () => {
+    const { doc, a, b } = scene();
+    const bySide = sides();
+    bySide.positive.set(`g${a.groupId}`, [a, b]);
+    regroupSides(doc, bySide, [a, b]);
+    expect(a.groupId).toBeDefined();
+    expect(a.groupId).toBe(b.groupId);
   });
 });
 
@@ -139,5 +236,16 @@ describe('typing a measured distance leaves a hidden part of the group alone', (
     const edit = planMeasureEdit(doc, m, world, 100, false);
     expect(edit.kind).toBe('move');
     if (edit.kind === 'move') expect(edit.objs).toEqual([a]);
+  });
+
+  it('refuses while a measured object is hidden, whichever point it is', () => {
+    const { doc, a, b } = scene();
+    doc.setHidden([b], true);
+    const point = (o: { id: number }): MeasurePoint => ({ objectId: o.id, local: new THREE.Vector3() });
+    const world = (p: MeasurePoint) => doc.objects.find((o) => o.id === p.objectId)!.mesh.position.clone().add(p.local);
+    for (const points of [[point(a), point(b)], [point(b), point(a)]]) {
+      const edit = planMeasureEdit(doc, { kind: 'distance', points }, world, 100, false);
+      expect(edit.kind).toBe('refuse');
+    }
   });
 });
