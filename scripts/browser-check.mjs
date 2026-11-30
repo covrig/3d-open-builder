@@ -934,19 +934,24 @@ async function runChecks(b) {
 
   await check('View cube turns the view', async () => {
     const dir = async (name) => {
-      await page.evaluate((name) => [...document.querySelectorAll('#view-cube .vc-face')].find((f) => f.textContent === name).click(), name);
-      // The turn is a 280 ms animation drawn frame by frame: on a slow machine (software drawing,
-      // ~0.6 s a frame) it ends later than any fixed wait, so read until the direction stops changing.
       const read = () => page.evaluate(() => {
         const { camera, orbit } = window.app.viewport;
         return camera.position.clone().sub(orbit.target).normalize().toArray().map((v) => Math.round(v * 100) / 100);
       });
-      let last = await read();
+      const start = await read();
+      await page.evaluate((name) => [...document.querySelectorAll('#view-cube .vc-face')].find((f) => f.textContent === name).click(), name);
+      // The turn is a 280 ms animation drawn frame by frame: on a slow machine (software drawing,
+      // ~0.6 s a frame, and the first frame can come more than a second after the click) it ends
+      // later than any fixed wait. So wait until the direction has left where it started, then
+      // read until it stops changing; "unchanged" before the first frame is not "arrived".
+      let last = start;
+      let moved = false;
       let steady = 0;
-      for (let i = 0; i < 50 && steady < 3; i++) {
+      for (let i = 0; i < 80 && steady < 3; i++) {
         await sleep(300);
         const now = await read();
-        steady = now.every((v, k) => v === last[k]) ? steady + 1 : 0;
+        if (!now.every((v, k) => v === start[k])) moved = true;
+        steady = moved && now.every((v, k) => v === last[k]) ? steady + 1 : 0;
         last = now;
       }
       return last;
