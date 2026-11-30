@@ -155,6 +155,134 @@ describe('typed sizes in the transform bar', () => {
   });
 });
 
+describe('typed turns in the transform bar', () => {
+  const setup = () => {
+    document.body.innerHTML = `<div id="bar">
+      <button data-mode="translate"></button><button data-mode="rotate"></button><button data-mode="scale"></button>
+      <label class="field"><span class="field-label"></span><input data-number /></label>
+      <label class="field"><span class="field-label"></span><input data-number /></label>
+      <label class="field"><span class="field-label"></span><input data-number /></label>
+      <button data-action="unit"></button><button data-action="lock"></button><button data-action="reset-rotation"></button>
+    </div>`;
+    const doc = new SceneDocument(new THREE.Group());
+    const gizmo = { setMode() {}, keepProportions: false } as unknown as Gizmo;
+    const bar = new TransformBar(document.querySelector<HTMLElement>('#bar')!, gizmo, doc);
+    bar.setMode('rotate');
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('#bar input')];
+    const reset = document.querySelector<HTMLButtonElement>('[data-action="reset-rotation"]')!;
+    const type = (i: number, text: string) => {
+      inputs[i].value = text;
+      inputs[i].dispatchEvent(new Event('change'));
+    };
+    let steps = 0;
+    doc.addEventListener('history', () => steps++);
+    const a = doc.add('A', createPrimitive(wasm, 'cube', 10));
+    const b = doc.add('B', createPrimitive(wasm, 'cube', 10));
+    const c = doc.add('C', createPrimitive(wasm, 'cube', 10));
+    a.mesh.position.set(-30, 0, 5);
+    b.mesh.position.set(30, 0, 5);
+    c.mesh.position.set(0, 80, 5);
+    steps = 0;
+    return { doc, inputs, reset, type, a, b, c, steps: () => steps };
+  };
+
+  it('several objects turn together about their centre, and the field keeps the turn', () => {
+    const { doc, inputs, type, a, b } = setup();
+    doc.setSelection([a, b]);
+    expect(inputs.every((i) => !i.disabled)).toBe(true);
+    expect(inputs.map((i) => i.value)).toEqual(['0', '0', '0']);
+    type(2, '90');
+    expect(a.mesh.rotation.z).toBeCloseTo(Math.PI / 2, 6);
+    expect(b.mesh.rotation.z).toBeCloseTo(Math.PI / 2, 6);
+    expect(a.mesh.position.x).toBeCloseTo(0, 5);
+    expect(a.mesh.position.y).toBeCloseTo(-30, 5);
+    expect(b.mesh.position.x).toBeCloseTo(0, 5);
+    expect(b.mesh.position.y).toBeCloseTo(30, 5);
+    expect(doc.worldBox([a, b]).getCenter(new THREE.Vector3()).z).toBeCloseTo(5, 5);
+    expect(inputs[2].value).toBe('90');
+  });
+
+  it('a second number is the total turn since the selection, not another turn on top', () => {
+    const { inputs, type, a, b, doc } = setup();
+    doc.setSelection([a, b]);
+    type(2, '90');
+    type(2, '45');
+    expect(a.mesh.rotation.z).toBeCloseTo(Math.PI / 4, 6);
+    expect(a.mesh.position.x).toBeCloseTo(-30 * Math.SQRT1_2, 4);
+    expect(a.mesh.position.y).toBeCloseTo(-30 * Math.SQRT1_2, 4);
+    expect(inputs[2].value).toBe('45');
+  });
+
+  it('typing what is shown, or something that is not a number, changes nothing and adds no undo step', () => {
+    const { doc, type, a, b, steps } = setup();
+    doc.setSelection([a, b]);
+    type(2, '90');
+    expect(steps()).toBe(1);
+    type(2, '90');
+    type(2, '');
+    type(2, 'abc');
+    expect(steps()).toBe(1);
+    expect(a.mesh.rotation.z).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it('a turn made somewhere else (a ring drag) shows in the fields', () => {
+    const { doc, inputs, a, b } = setup();
+    doc.setSelection([a, b]);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(30));
+    for (const o of [a, b]) {
+      o.mesh.quaternion.premultiply(q);
+      o.mesh.position.applyQuaternion(q);
+    }
+    doc.emit('transform');
+    expect(inputs[2].value).toBe('30');
+    expect(inputs[0].value).toBe('0');
+  });
+
+  it('a group turns like any several objects', () => {
+    const { doc, inputs, type, a, b } = setup();
+    doc.group([a, b]);
+    doc.select(a, false);
+    expect(doc.selection).toHaveLength(2);
+    type(2, '90');
+    expect(b.mesh.position.y).toBeCloseTo(30, 5);
+    expect(inputs[2].value).toBe('90');
+  });
+
+  it('selecting again starts the fields at 0', () => {
+    const { doc, inputs, type, a, b, c } = setup();
+    doc.setSelection([a, b]);
+    type(2, '90');
+    doc.setSelection([c]);
+    doc.setSelection([a, b]);
+    expect(inputs[2].value).toBe('0');
+  });
+
+  it('one object still takes its own absolute angle, and Reset works only for one object', () => {
+    const { doc, inputs, reset, type, a, b } = setup();
+    doc.setSelection([a]);
+    expect(reset.disabled).toBe(false);
+    type(2, '45');
+    type(2, '45');
+    expect(a.mesh.rotation.z).toBeCloseTo(Math.PI / 4, 6);
+    expect(inputs[2].value).toBe('45');
+    doc.setSelection([a, b]);
+    expect(reset.disabled).toBe(true);
+  });
+
+  it('one undo step takes a typed turn of several objects back', () => {
+    const { doc, type, a, b } = setup();
+    doc.setSelection([a, b]);
+    type(2, '90');
+    doc.undo();
+    const [ra, rb] = doc.objects;
+    expect(ra.mesh.position.x).toBeCloseTo(-30, 5);
+    expect(ra.mesh.position.y).toBeCloseTo(0, 5);
+    expect(ra.mesh.rotation.z).toBeCloseTo(0, 6);
+    expect(rb.mesh.position.x).toBeCloseTo(30, 5);
+    expect(rb.mesh.rotation.z).toBeCloseTo(0, 6);
+  });
+});
+
 describe('hidden objects', () => {
   const three = () => {
     const doc = new SceneDocument(new THREE.Group());

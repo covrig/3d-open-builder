@@ -32,6 +32,11 @@ export class TransformBar {
   private readonly unitButton: HTMLButtonElement;
   private readonly lockButton: HTMLButtonElement;
   private readonly resetButton: HTMLButtonElement;
+  /**
+   * Each selected object's turn when the selection was made. Several objects have no angle of their own, so
+   * their Roll/Pitch/Yaw is the turn since then (see groupTurn). Taken again whenever the selection changes.
+   */
+  private baseline = new Map<SceneObject, THREE.Quaternion>();
 
   constructor(
     private readonly el: HTMLElement,
@@ -87,7 +92,10 @@ export class TransformBar {
       });
     });
 
-    doc.addEventListener('selection', () => this.refresh());
+    doc.addEventListener('selection', () => {
+      this.baseline = new Map(this.doc.selection.map((o) => [o, o.mesh.quaternion.clone()]));
+      this.refresh();
+    });
     doc.addEventListener('transform', () => this.refresh());
     settingsEvents.addEventListener('change', () => this.setMode(this.mode));
     this.setMode('translate');
@@ -120,13 +128,25 @@ export class TransformBar {
     return this.doc.worldBox(this.targets).getSize(new THREE.Vector3());
   }
 
+  /**
+   * How far several selected objects have turned together since they were selected (about the world axes), as
+   * seen on the first one. It starts at 0 and follows turns made elsewhere too (rings, quarter turns, undo).
+   * If the members were turned one by one afterwards it shows the first one's turn.
+   */
+  private groupTurn(): THREE.Quaternion {
+    const first = this.targets[0];
+    const start = this.baseline.get(first) ?? new THREE.Quaternion();
+    return first.mesh.quaternion.clone().multiply(start.clone().invert());
+  }
+
   /** Show the current values; `force` also rewrites the field being edited (an entry that was refused). */
   private refresh(force = false): void {
     const objs = this.targets;
-    const rotateMany = this.mode === 'rotate' && objs.length > 1;
     this.el.classList.toggle('disabled', objs.length === 0);
-    this.inputs.forEach((i) => (i.disabled = objs.length === 0 || rotateMany));
-    if (objs.length === 0 || rotateMany) {
+    this.inputs.forEach((i) => (i.disabled = objs.length === 0));
+    // Putting several objects back "flat" one by one would scramble how they sit together.
+    this.resetButton.disabled = objs.length > 1;
+    if (objs.length === 0) {
       this.inputs.forEach((i) => (i.value = ''));
       return;
     }
@@ -137,9 +157,11 @@ export class TransformBar {
         values = AXES.map((a) => toUnit(p[a]));
         break;
       }
-      case 'rotate':
-        values = AXES.map((a) => THREE.MathUtils.radToDeg(objs[0].mesh.rotation[a]));
+      case 'rotate': {
+        const e = objs.length === 1 ? objs[0].mesh.rotation : new THREE.Euler().setFromQuaternion(this.groupTurn(), 'XYZ');
+        values = AXES.map((a) => THREE.MathUtils.radToDeg(e[a]));
         break;
+      }
       case 'scale': {
         const s = this.size();
         values = AXES.map((a) => toUnit(s[a]));
@@ -156,6 +178,17 @@ export class TransformBar {
     if (objs.length === 0 || !Number.isFinite(value)) return this.refresh(true);
     const axis = AXES[axisIndex];
     if (this.mode === 'scale' && value <= 0) return this.refresh(true);
+    // Several objects: turn them together about their centre, to the typed Roll/Pitch/Yaw since the selection.
+    // Typing what is already shown changes nothing (and must not leave an empty undo step).
+    let group: { delta: THREE.Quaternion; centre: THREE.Vector3 } | undefined;
+    if (this.mode === 'rotate' && objs.length > 1) {
+      const turn = this.groupTurn();
+      const wanted = new THREE.Euler().setFromQuaternion(turn, 'XYZ');
+      wanted[axis] = THREE.MathUtils.degToRad(value);
+      const delta = new THREE.Quaternion().setFromEuler(wanted).multiply(turn.invert());
+      if (Math.abs(delta.w) > 1 - 1e-9) return this.refresh(true);
+      group = { delta, centre: this.doc.worldBox(objs).getCenter(new THREE.Vector3()) };
+    }
     this.doc.transact(() => {
       switch (this.mode) {
         case 'translate': {
@@ -167,7 +200,14 @@ export class TransformBar {
           break;
         }
         case 'rotate':
-          objs[0].mesh.rotation[axis] = THREE.MathUtils.degToRad(value);
+          if (group) {
+            for (const o of objs) {
+              o.mesh.quaternion.premultiply(group.delta);
+              o.mesh.position.sub(group.centre).applyQuaternion(group.delta).add(group.centre);
+            }
+          } else {
+            objs[0].mesh.rotation[axis] = THREE.MathUtils.degToRad(value);
+          }
           break;
         case 'scale': {
           const factor = fromUnit(value) / this.size()[axis];
