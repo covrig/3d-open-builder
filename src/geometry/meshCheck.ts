@@ -65,23 +65,31 @@ export function weld(mesh: MeshData, eps = 1e-4): MeshData {
   const tris: number[] = [];
   // Exact duplicate triangles (same corners) are dropped: a same-winding copy leaves one, while a pair
   // with opposite winding (a face two bodies share) is a wall between them, so both copies go.
-  const seen = new Map<string, { at: number; sign: number; opposite: boolean }>();
+  // Unless the model is double-sided (an exporter wrote every face twice, once reversed): then half
+  // or more of all triangles have an opposite twin, and one copy of each is kept.
+  const seen = new Map<string, { at: number; sign: number; opposite: boolean; copies: number }>();
+  let total = 0;
   for (let t = 0; t < mesh.indices.length; t += 3) {
     const a = remap[mesh.indices[t]], b = remap[mesh.indices[t + 1]], c = remap[mesh.indices[t + 2]];
     if (a === b || b === c || a === c) continue; // collapsed
+    total++;
     const key = [a, b, c].sort((x, y) => x - y).join(',');
     // Which way round the corners go: +1 or -1, the parity of the swaps that sort them.
     const sign = (a < b ? 1 : -1) * (a < c ? 1 : -1) * (b < c ? 1 : -1);
     const first = seen.get(key);
     if (first) {
+      first.copies++;
       if (first.sign !== sign) first.opposite = true;
       continue;
     }
-    seen.set(key, { at: tris.length, sign, opposite: false });
+    seen.set(key, { at: tris.length, sign, opposite: false, copies: 1 });
     tris.push(a, b, c);
   }
+  let twinned = 0;
+  for (const { opposite, copies } of seen.values()) if (opposite) twinned += copies;
+  const doubleSided = twinned * 2 >= total;
   const dropped = new Set<number>();
-  for (const { at, opposite } of seen.values()) if (opposite) dropped.add(at);
+  if (!doubleSided) for (const { at, opposite } of seen.values()) if (opposite) dropped.add(at);
   const kept = dropped.size === 0 ? tris : tris.filter((_, i) => !dropped.has(i - (i % 3)));
   return { positions: new Float32Array(out), indices: new Uint32Array(kept) };
 }
