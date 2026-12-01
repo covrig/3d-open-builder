@@ -377,26 +377,46 @@ function tileOf(wasm: ManifoldToplevel, keep: Keep, o: SurfaceTextureOptions, le
   return { tile: keep(keep(Manifold.extrude(shape, height, 0, 0, scale)).translate(0, 0, -overlap)), triangles };
 }
 
-/** Centres of the features over a rectangle (|x| <= half[0], |y| <= half[1], before the pattern's turn). */
-function layout(o: SurfaceTextureOptions, half: [number, number]): Spot[] {
+/** How many candidate positions `layout` may go through for one face before it gives up (far beyond any face that fits the tile limit). */
+const MAX_LAYOUT_CANDIDATES = 20_000_000;
+/** Counts the feature centres `layout` has built (kept ones only), so a test can see an over-limit face stops early. */
+export const layoutStats = { built: 0 };
+
+/**
+ * Centres of the features over a rectangle (|x| <= half[0], |y| <= half[1], before the pattern's turn).
+ * `place` turns a centre into the spot to keep, or nothing to skip it. The walk stops as soon as more
+ * than `max` spots are kept (or the candidate limit is reached), with `over` set: the caller refuses then.
+ */
+function layout(o: SurfaceTextureOptions, half: [number, number], place: (x: number, y: number, cls?: number) => Spot | undefined, max: number): { spots: Spot[]; over: boolean } {
   const s = o.cell;
   const out: Spot[] = [];
+  let candidates = 0;
+  let over = false;
+  /** True when the walk must stop. */
+  const add = (x: number, y: number, cls?: number): boolean => {
+    if (++candidates > MAX_LAYOUT_CANDIDATES) return (over = true);
+    const spot = place(x, y, cls);
+    if (!spot) return false;
+    out.push(spot);
+    layoutStats.built++;
+    return (over = out.length > max);
+  };
   if (isBar(o.pattern)) {
-    for (let x = -Math.floor(half[0] / s) * s; x <= half[0] + 1e-9; x += s) out.push([x, 0]);
-    return out;
+    for (let x = -Math.floor(half[0] / s) * s; x <= half[0] + 1e-9; x += s) if (add(x, 0)) break;
+    return { spots: out, over };
   }
   if (o.pattern === 'pyramids') {
-    for (let i = -Math.floor(half[0] / s); i * s <= half[0]; i++) for (let j = -Math.floor(half[1] / s); j * s <= half[1]; j++) out.push([i * s, j * s]);
-    return out;
+    for (let i = -Math.floor(half[0] / s); i * s <= half[0]; i++) for (let j = -Math.floor(half[1] / s); j * s <= half[1]; j++) if (add(i * s, j * s)) return { spots: out, over };
+    return { spots: out, over };
   }
   if (o.pattern === 'stipple') {
     for (let i = -Math.floor(half[0] / s); i * s <= half[0]; i++) {
       for (let j = -Math.floor(half[1] / s); j * s <= half[1]; j++) {
         const d = stippleDot(o, i, j);
-        out.push([i * s + d.dx, j * s + d.dy, d.cls]);
+        if (add(i * s + d.dx, j * s + d.dy, d.cls)) return { spots: out, over };
       }
     }
-    return out;
+    return { spots: out, over };
   }
   // Staggered rows (hexagonal packing for dots, hexagons, cones and dimples): every other row shifted by half a step.
   const sx = pitchX(o);
@@ -405,10 +425,10 @@ function layout(o: SurfaceTextureOptions, half: [number, number]): Spot[] {
     const shift = Math.abs(j) % 2 === 1 ? sx / 2 : 0;
     for (let i = -Math.floor(half[0] / sx) - 1; i * sx + shift <= half[0]; i++) {
       const x = i * sx + shift;
-      if (x >= -half[0]) out.push([x, j * rowH]);
+      if (x >= -half[0] && add(x, j * rowH)) return { spots: out, over };
     }
   }
-  return out;
+  return { spots: out, over };
 }
 
 /** The face's outline in its own plane (every triangle added together), as a cross-section. */
@@ -739,12 +759,20 @@ export function surfaceTexture(wasm: ManifoldToplevel, item: PlacedMesh, o: Surf
       const { tile, triangles: perTile, variants } = tileOf(wasm, keep, o, 2 * reachHalf);
       // Feature centres over a square that holds the face at any turn, kept where they land near the face's box.
       const a = (o.angle * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
-      const spots = layout(o, [reachHalf, reachHalf]).map(([x, y, cls]) => [x * ca - y * sa + centre[0], x * sa + y * ca + centre[1], cls] as Spot)
-        .filter(([x, y]) => isBar(o.pattern) || (x >= r.min[0] - o.cell && x <= r.max[0] + o.cell && y >= r.min[1] - o.cell && y <= r.max[1] + o.cell));
+      // Spots are kept as they are found, and the walk stops once there are more than the limits allow.
+      const room = Math.min(TEXTURE_LIMITS.maxTiles - tiles, perTile > 0 ? Math.floor((TEXTURE_LIMITS.maxTriangles - triangles) / perTile) : Infinity);
+      const { spots, over } = layout(o, [reachHalf, reachHalf], (x, y, cls) => {
+        const px = x * ca - y * sa + centre[0], py = x * sa + y * ca + centre[1];
+        if (!isBar(o.pattern) && !(px >= r.min[0] - o.cell && px <= r.max[0] + o.cell && py >= r.min[1] - o.cell && py <= r.max[1] + o.cell)) return undefined;
+        return [px, py, cls] as Spot;
+      }, room);
       tiles += spots.length;
       triangles += spots.length * perTile;
-      if (tiles > TEXTURE_LIMITS.maxTiles || triangles > TEXTURE_LIMITS.maxTriangles) {
-        throw new Error(`This pattern would have ${tiles.toLocaleString()} features: use a larger cell, or texture one face.`);
+      if (over || tiles > TEXTURE_LIMITS.maxTiles || triangles > TEXTURE_LIMITS.maxTriangles) {
+        // The walk stopped early when `over`, so the count so far is not the real one: don't show it.
+        throw new Error(over
+          ? 'This pattern would have too many features: use a larger cell, or texture one face.'
+          : `This pattern would have ${tiles.toLocaleString()} features: use a larger cell, or texture one face.`);
       }
       // A cut-in feature is the raised one turned upside down; every feature turns with the pattern (ribs are one long bar each).
       const orientedAll = (variants ?? [tile]).map((m) => orientTile(keep, o, m));
