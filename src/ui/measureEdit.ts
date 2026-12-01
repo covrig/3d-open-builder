@@ -146,6 +146,8 @@ export class DistanceEditor {
   private readonly lock = document.createElement('button');
   private readonly diameter = document.createElement('span');
   private measurement: Measurement | null = null;
+  /** The text the box opened with: it is the value rounded for display, so unchanged text is not a new entry. */
+  private shownText = '';
 
   constructor(
     private readonly host: HTMLElement,
@@ -211,7 +213,7 @@ export class DistanceEditor {
     this.diameter.hidden = m.kind !== 'circle';
     // Moving a second object has nothing to do with proportions.
     this.lock.hidden = movesObjects(this.doc, m);
-    this.input.value = fmt(size);
+    this.input.value = this.shownText = fmt(size);
     this.box.hidden = false;
     const view = this.host.getBoundingClientRect();
     const w = this.box.offsetWidth, h = this.box.offsetHeight;
@@ -242,6 +244,7 @@ export class DistanceEditor {
     if (!m || !this.doc.measurements.includes(m)) return this.close();
     if (isLocked()) return this.toast(LOCKED_MESSAGE);
     if (isBusy()) return this.toast(BUSY_MESSAGE);
+    if (this.input.value === this.shownText) return this.close();
     const typed = parseNumber(this.input.value);
     if (!Number.isFinite(typed)) return this.toast('Type a number');
     const edit = planMeasureEdit(this.doc, m, this.world, fromUnit(typed), settings.ui.keepProportions);

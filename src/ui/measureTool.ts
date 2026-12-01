@@ -160,6 +160,24 @@ export class MeasureTool {
     this.loupe.append(this.loupeCanvas, this.loupeSnap);
     viewport.element.append(this.svg, this.labels, this.hoverSvg, this.hoverTag, this.chip, this.loupe);
     viewport.onFrame(() => this.draw());
+    // Deleting or undoing away an object leaves points of the measurement being made without their object: drop them.
+    const dropGone = () => {
+      const kept = this.pending.filter((q) => this.world(q));
+      let dropped = kept.length !== this.pending.length;
+      if (dropped) this.pending = kept;
+      if (this.hover && !this.world(this.hover)) {
+        this.hover = null;
+        this.hoverSnap = null;
+        dropped = true;
+      }
+      if (this.candidate && !this.world(this.candidate.point)) {
+        this.candidate = null;
+        dropped = true;
+      }
+      if (dropped) this.viewport.invalidate();
+    };
+    this.doc.addEventListener('change', dropGone);
+    this.doc.addEventListener('history', dropGone);
     this.editor = new DistanceEditor(viewport.element, doc, (p) => this.world(p), toast);
     // A click on a distance's number: type the distance it should be (resizes or moves the objects).
     const openLabel = (el: HTMLElement | null): boolean => {
@@ -378,6 +396,9 @@ export class MeasureTool {
     if (!this.kind) return;
     this.candidate = null;
     this.cancelMove();
+    // Points whose object has been deleted (or undone away) meanwhile are dropped: the new point then starts a fresh set.
+    this.pending = this.pending.filter((q) => this.world(q));
+    if (!this.world(p)) return this.viewport.invalidate();
     this.pending.push(p);
     // Placed: the point goes back to its normal look until the mouse moves again.
     this.hover = null;
