@@ -13,7 +13,6 @@ export interface UiState {
   view: { xray: boolean; wireframe: boolean; edges: boolean; grid: boolean; shadows: boolean; rulers: boolean };
   measure: { snap: boolean; dotted: boolean; deltas: boolean };
   keepProportions: boolean;
-  shortcuts: boolean;
   /** Accent colour preset id */
   accent: AccentId;
   /** The colour picked for the Custom accent (#rrggbb) */
@@ -103,7 +102,6 @@ const DEFAULTS: Settings = {
     view: { xray: false, wireframe: false, edges: true, grid: true, shadows: true, rulers: true },
     measure: { snap: true, dotted: true, deltas: false },
     keepProportions: true,
-    shortcuts: true,
     accent: 'teal',
     accentCustom: '#2fb3a1',
     hideClipboard: false,
@@ -216,6 +214,7 @@ function load(): Settings {
   s.ui.exportHidden = s.ui.exportHidden === true;
   s.ui.smoothTurning = s.ui.smoothTurning === true;
   s.ui.clearPanel = s.ui.clearPanel === true;
+  delete (s.ui as unknown as Record<string, unknown>).shortcuts; // an old, never-read copy of the top-level setting
   s.ui.internalIntersections = s.ui.internalIntersections !== false;
   s.ui.internalEdges = s.ui.internalEdges !== false;
   // Measuring always starts with snapping on (turning it off lasts for this visit only).
