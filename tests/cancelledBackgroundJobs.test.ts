@@ -38,8 +38,9 @@ function bigMesh(): MeshData {
     0, 0, 10, 10, 0, 10, 10, 10, 10, 0, 10, 10,
   ]);
   const one = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
-  const indices = new Uint32Array(one.length * 5000);
-  for (let i = 0; i < 5000; i++) indices.set(one, i * one.length);
+  const repeats = 4300; // 51 600 triangles: just over the 50 000 the edge lines and the volume are worked out in the worker for
+  const indices = new Uint32Array(one.length * repeats);
+  for (let i = 0; i < repeats; i++) indices.set(one, i * one.length);
   return { positions, indices };
 }
 
@@ -49,7 +50,7 @@ let big: SceneObject;
 beforeAll(() => {
   doc = new SceneDocument(new THREE.Group());
   big = doc.add('Big', bigMesh());
-});
+}, 120_000); // a slow machine (CI) needs far more than vitest's 10 s hook limit
 
 beforeEach(() => {
   workers = [];
