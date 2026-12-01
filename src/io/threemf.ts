@@ -31,9 +31,22 @@ function num(v: number): string {
   return String(Math.round(v * 1e6) / 1e6);
 }
 
-/** Build the 3D/3dmodel.model XML: one object per item, colour via basematerials. */
-export function build3mfModel(items: ColoredPlacedMesh[]): string {
-  const out: string[] = [];
+/**
+ * The 3D/3dmodel.model XML as UTF-8 byte chunks (one object per item, colour via basematerials).
+ * One JS string cannot hold a model of millions of triangles, so the lines are encoded
+ * `chunkLines` at a time; the chunks joined are the whole file.
+ */
+export function build3mfModelBytes(items: ColoredPlacedMesh[], chunkLines = 100_000): Uint8Array[] {
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  let lines: string[] = [];
+  const flush = () => {
+    if (lines.length === 0) return;
+    // Lines are separated by a newline, also from the end of the chunk before.
+    chunks.push(encoder.encode((chunks.length > 0 ? '\n' : '') + lines.join('\n')));
+    lines = [];
+  };
+  const out = { push: (line: string) => { lines.push(line); if (lines.length >= chunkLines) flush(); } };
   out.push('<?xml version="1.0" encoding="UTF-8"?>');
   out.push(
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">',
@@ -64,14 +77,27 @@ export function build3mfModel(items: ColoredPlacedMesh[]): string {
   items.forEach((_, index) => out.push(`<item objectid="${index + 2}"/>`));
   out.push('</build>');
   out.push('</model>');
-  return out.join('\n');
+  flush();
+  return chunks;
+}
+
+/** The model XML as one string (for tests and small models; export3mf uses the byte chunks). */
+export function build3mfModel(items: ColoredPlacedMesh[]): string {
+  return build3mfModelBytes(items).map((c) => new TextDecoder().decode(c)).join('');
 }
 
 /** 3MF is a zip (OPC package) holding the model XML plus two small index files. */
 export function export3mf(items: ColoredPlacedMesh[]): Uint8Array {
+  const chunks = build3mfModelBytes(items);
+  const model = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) {
+    model.set(c, at);
+    at += c.length;
+  }
   return zipSync({
     '[Content_Types].xml': strToU8(CONTENT_TYPES),
     '_rels/.rels': strToU8(RELS),
-    '3D/3dmodel.model': strToU8(build3mfModel(items)),
+    '3D/3dmodel.model': model,
   });
 }
